@@ -1,0 +1,69 @@
+# Project Wiki — AWS AI Chatbot Lab
+
+Purpose: interview preparation for AI Solutions Architect / AI Engineer. Optimised for
+**being able to explain every decision**, not for feature count.
+
+Funding: a fixed $100 AWS credit grant, no personal spend. That constraint drives more
+decisions here than anything else.
+
+## Pages
+- [architecture.md](architecture.md) — components and request flow
+- [costs.md](costs.md) — the grant, the controls, and the traps that would drain it
+
+## Decisions
+- [0001 — Vector store: S3 Vectors, not OpenSearch Serverless](decisions/0001-vector-store.md)
+- [0002 — Drop Azure from scope](decisions/0002-drop-azure.md)
+- [0003 — Databricks Free Edition, not the 14-day trial](decisions/0003-databricks-free-edition.md)
+- [0004 — Corpus: SEC EDGAR filings + XBRL facts](decisions/0004-corpus-sec-edgar.md)
+- [0005 — Retrieve, not RetrieveAndGenerate](decisions/0005-retrieve-not-rag-api.md)
+- [0006 — Anthropic SDK Mantle client on Bedrock, not InvokeModel](decisions/0006-bedrock-client.md)
+- [0007 — Credit-funded: gross-spend budgets and an IAM kill switch](decisions/0007-credit-funded-cost-controls.md)
+- [0008 — Tenant identity travels in the process environment, not tool arguments](decisions/0008-tenant-in-env-not-tool-args.md)
+- [0009 — SDK tool runner over MCP, not a hand-written agent loop](decisions/0009-sdk-tool-runner.md)
+
+## Reversed by contact with the account
+Recorded rather than edited away — the reasoning was sound, the facts were not.
+
+- **0006 (Anthropic SDK on Bedrock) → reversed.** The Mantle endpoint answers
+  `The model '...' does not exist` for every id this account can call. It serves the 5.x
+  family and this sandbox is entitled to none of them. Now boto3 Converse.
+- **0009 (SDK tool runner) → partly reversed.** The tool runner lives on the Anthropic
+  SDK, so it went with it. The loop is hand-written against Converse; the MCP server was
+  untouched, which is the point of putting the tools behind MCP.
+- **Terraform → parked.** `scripts/provision.py` and `teardown.py` do the provisioning in
+  boto3: no tool to install, and the S3 Vectors field names came out of the botocore
+  service model rather than a guess. The `.tf` files stay in `infra/` for reference.
+- **Region → us-east-2.** Not a preference: the account's SCPs permit `s3vectors`,
+  Bedrock Knowledge Bases and `textract` there and explicitly deny them in us-east-1.
+
+## Open questions
+- **Terraform S3 Vectors argument names.** Sources disagree
+  (`aws_s3vectors_vector_bucket`/`vector_bucket_name` vs `aws_s3vectors_bucket`/`bucket_name`).
+  `terraform plan` on `02-knowledge-base` settles it. Provider pinned `~> 6.27`.
+- **Does `include_credit = false` capture promotional credits?** AWS's reference does not
+  say explicitly. Verify against Cost Explorer on the first real bill
+  ([0007](decisions/0007-credit-funded-cost-controls.md)).
+- **Refusal fallback on Bedrock** needs the client-side `BetaRefusalFallbackMiddleware`
+  (server-side `fallbacks` is Claude-API-only and rejected on Bedrock). Bindings still
+  unconfirmed. Current behaviour: the orchestrator detects `stop_reason == "refusal"` and
+  surfaces the category instead of retrying on another model. Revisit with Phase 5
+  guardrails — both concern what happens when a request is declined.
+- **Kill-switch target role.** Needs the role name actually used to call AWS. A dedicated
+  lab role is cleaner than targeting a reserved IAM Identity Center role.
+
+## Verified facts (so they are not re-litigated)
+- S3 Vectors is GA and supported as a Bedrock Knowledge Base vector store. Knowledge
+  Bases carry no separate fee; the vector store is the cost.
+- S3 Vectors is vector-only, so Knowledge Base `HYBRID` search is unavailable.
+- AWS Budgets `IncludeCredit` defaults to **true**.
+- Databricks Free Edition: serverless only, 1 workspace, 1 metastore, 1 SQL warehouse
+  fixed at 2X-Small, no account console/API, no SSO/SCIM, non-commercial, daily
+  fair-use quota. No expiry.
+- The Databricks AWS trial still bills your own AWS account for deployed resources.
+- `tool_runner` **is** available on `AnthropicBedrockMantle(...).beta.messages`
+  (anthropic 2.12.0), and takes `max_iterations`, `output_config`, `thinking`, `stream`.
+- The MCP Python SDK is at **2.x**: `FastMCP` is now `MCPServer`
+  (`from mcp.server.mcpserver import MCPServer`), and `Tool.inputSchema` is now
+  `Tool.input_schema`. MCP 1.x examples do not run.
+- `anthropic[mcp]` supplies `anthropic.lib.tools.mcp.async_mcp_tool`, which converts a
+  live MCP tool into a tool-runner tool — no hand-written schema bridge needed.

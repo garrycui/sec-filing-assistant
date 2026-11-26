@@ -1,0 +1,108 @@
+# SEC Filing Assistant — AWS Bedrock + Databricks
+
+A RAG assistant over real SEC 10-K filings, built to be explainable end to end rather
+than feature-complete. One assistant, two data paths:
+
+- **Narrative** → 10-K filings → Bedrock Knowledge Base on S3 Vectors → semantic retrieval
+- **Numeric** → XBRL financial facts → Delta tables on Databricks → text-to-SQL
+
+Both are exposed as **MCP tools**, so the same tool surface drives this app and any other
+MCP client.
+
+## Status
+
+| Piece | State |
+|---|---|
+| Knowledge Base on S3 Vectors | ✅ live — 205 documents from 6 filings, 0 failed |
+| Retrieval + tenant isolation | ✅ verified against the live index |
+| MCP server, 3 tools | ✅ |
+| Converse tool loop | ✅ written; blocked on Bedrock model access |
+| Databricks text-to-SQL | 🟡 code written, warehouse not yet connected |
+| Guardrails, eval harness | ⬜ |
+
+**Current blocker:** Bedrock requires an Anthropic *use case details* form per account
+before any Claude model will answer. Retrieval is unaffected (it uses Titan embeddings);
+only generation is gated.
+
+## The two design decisions that matter
+
+**Tenant identity never appears in a tool schema.** The MCP server reads it once at
+startup from its process environment, which the orchestrator fills from the authenticated
+session. The model is given `query`, `fiscal_year` and `section` — never a tenant. A
+prompt injection can change *what* is asked, never *whose data* is searched, because the
+capability is absent from the interface rather than discouraged by instructions.
+
+**The model writes SQL but cannot name a table.** Its query may reference one relation,
+`facts`, which is defined as a CTE already filtered to the session's tenant. Queries are
+validated as single read-only SELECTs and bounded with an injected LIMIT. Same principle,
+applied to the structured half.
+
+## Run it
+
+```powershell
+pip install -r requirements.txt
+aws login
+```
+
+Create everything (idempotent):
+
+```powershell
+python scripts/provision.py --budget-email you@example.com
+```
+
+Put the ids it prints into `.env`, then load the corpus:
+
+```powershell
+python scripts/fetch_corpus.py --years 2
+```
+
+```powershell
+python scripts/ingest.py --bucket $env:DOCS_BUCKET
+```
+
+```powershell
+python scripts/ops.py sync
+```
+
+Ask it something:
+
+```powershell
+python -m app.backend.orchestrator analyst-aapl AAPL "What are the biggest supply chain risks?"
+```
+
+Remove everything when you are done:
+
+```powershell
+python scripts/teardown.py --confirm
+```
+
+## Tests
+
+All offline — stub clients, no AWS calls, no spend. Safe on every push.
+
+```powershell
+python -m pytest tests -q
+```
+
+They pin the things that would hurt most if they silently stopped holding: no tool
+exposes a tenant parameter, injection cannot change the tenant, an unentitled pairing
+never spawns a process, and the SQL guard rejects anything that is not a bounded SELECT
+over `facts`.
+
+## Layout
+
+```
+app/backend/      bedrock client, retrieval, warehouse, entitlements, orchestrator
+app/mcp_server/   the MCP server and its three tools
+scripts/          provision, teardown, ops, corpus fetch, ingest
+tests/            offline test suite
+docs/             the working plan
+wiki/             decisions, with the reasoning and what reversed
+infra/            Terraform, kept for reference — provisioning is boto3 now
+```
+
+## Where the reasoning lives
+
+[wiki/index.md](wiki/index.md) — every decision with its tradeoff, the open questions,
+and the facts already verified so they are not re-litigated. Several decisions reversed
+once the account was probed; the reversals are recorded rather than edited away.

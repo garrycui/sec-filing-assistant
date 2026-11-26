@@ -1,0 +1,212 @@
+"""The assistant: spawns the MCP server, hands its tools to Claude, runs the loop.
+
+    python -m app.backend.orchestrator analyst-aapl AAPL "What are the biggest risks?"
+
+## Shape
+
+1. Build a `Session` — entitlement is checked here, before any model call.
+2. Spawn `app.mcp_server.server` as a stdio child process, with the session's principal
+   and tenant in its environment.
+3. Discover its tools over MCP and translate them into Bedrock `toolConfig`. The schemas
+   are whatever the server advertises; this layer invents nothing and cannot add a tenant
+   parameter even if it wanted to.
+4. Run the Converse tool loop until the model stops asking for tools.
+
+## Why a hand-written loop
+
+The SDK tool runner was the plan, but it lives on the Anthropic SDK and this account
+cannot reach the Mantle endpoint at all — see wiki/decisions/0006-bedrock-client.md. On
+boto3 Converse the loop is ours to write. The three things it has to get right:
+
+- **Every tool result goes back in ONE user message.** Splitting them across messages
+  quietly teaches the model to stop issuing parallel tool calls.
+- **A failed tool still returns a result**, with `status: "error"`. Dropping it leaves
+  the conversation with a dangling toolUse the API rejects.
+- **The loop is capped.** `MAX_ITERATIONS` is the cost ceiling on a single question,
+  which on a fixed credit grant is a real control.
+"""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+from botocore.exceptions import ClientError
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from app.backend.bedrock import MODEL, REGION, runtime
+from app.backend.entitlements import NotEntitled, Session
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# One question must not be able to run away with the credit grant.
+MAX_ITERATIONS = 8
+
+SYSTEM = """You answer questions about one company's SEC filings.
+
+Rules:
+- Ground every factual claim in a tool result. Cite the bracketed source markers the
+  retrieval tool returns, e.g. [1], [3].
+- When the answer is a precise figure, use query_financials. Never read a number out of
+  narrative text and present it as the reported figure.
+- If the tools do not return what is needed, say so. Do not estimate, and do not fall
+  back on general knowledge about the company.
+- You cover exactly one company. If asked to compare against another, explain that this
+  session covers one company only.
+"""
+
+
+def server_params(session: Session) -> StdioServerParameters:
+    # The child inherits nothing by default, so pass through only what it needs:
+    # AWS config for the KB calls, plus the session identity. It does no inference,
+    # so it gets no model configuration.
+    #
+    # Caveat worth knowing: the child also calls load_dotenv() on the repo root, so
+    # anything in .env reaches it regardless of this filter. The filter governs the
+    # explicit channel; .env is a second one. Phase 7 moves secrets to Secrets
+    # Manager, at which point this actually bites.
+    import os
+
+    passthrough = {
+        k: v for k, v in os.environ.items() if k.startswith(("AWS_", "KNOWLEDGE_BASE_"))
+    }
+
+    return StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "app.mcp_server.server"],
+        cwd=str(REPO_ROOT),
+        env={
+            **passthrough,
+            "PYTHONPATH": str(REPO_ROOT),
+            # The only channel by which the tool process learns who it serves.
+            "AICHAT_PRINCIPAL": session.principal,
+            "AICHAT_TENANT_ID": session.tenant_id,
+        },
+    )
+
+
+def to_bedrock_tools(mcp_tools) -> dict:
+    """Translate MCP tool definitions into a Bedrock toolConfig."""
+    return {
+        "tools": [
+            {
+                "toolSpec": {
+                    "name": t.name,
+                    "description": t.description or t.name,
+                    "inputSchema": {"json": t.input_schema or {"type": "object", "properties": {}}},
+                }
+            }
+            for t in mcp_tools
+        ],
+        "toolChoice": {"auto": {}},
+    }
+
+
+async def run_tool(mcp: ClientSession, name: str, args: dict) -> tuple[str, bool]:
+    """Call one MCP tool. Returns (text, is_error) — never raises, so the loop can
+    always return a result block for every toolUse the model issued."""
+    try:
+        result = await mcp.call_tool(name, args)
+    except Exception as e:
+        return f"{type(e).__name__}: {e}", True
+
+    text = "\n".join(b.text for b in result.content if getattr(b, "type", None) == "text")
+    return text or "(no output)", bool(getattr(result, "is_error", False))
+
+
+async def ask(session: Session, question: str) -> str:
+    client = runtime()
+
+    async with stdio_client(server_params(session)) as (read, write):
+        async with ClientSession(read, write) as mcp:
+            await mcp.initialize()
+            listed = await mcp.list_tools()
+            tool_config = to_bedrock_tools(listed.tools)
+            print(f"[tools: {', '.join(t.name for t in listed.tools)}]", file=sys.stderr)
+
+            messages = [{"role": "user", "content": [{"text": question}]}]
+            total_in = total_out = 0
+
+            for turn in range(MAX_ITERATIONS):
+                try:
+                    resp = client.converse(
+                        modelId=MODEL,
+                        system=[{"text": SYSTEM}],
+                        messages=messages,
+                        toolConfig=tool_config,
+                        inferenceConfig={"maxTokens": 4000},
+                    )
+                except ClientError as e:
+                    # A stack trace here is noise: the causes are all account
+                    # configuration, and the API message already says which.
+                    return f"[Bedrock refused the call: {e.response['Error']['Message']}]"
+
+                usage = resp.get("usage", {})
+                total_in += usage.get("inputTokens", 0)
+                total_out += usage.get("outputTokens", 0)
+
+                out_message = resp["output"]["message"]
+                messages.append(out_message)
+                stop = resp.get("stopReason")
+
+                if stop != "tool_use":
+                    if stop == "max_tokens":
+                        print("[truncated at max_tokens]", file=sys.stderr)
+                    text = "\n".join(
+                        b["text"] for b in out_message["content"] if "text" in b
+                    ).strip()
+                    print(
+                        f"[{turn + 1} turn(s) · tokens in {total_in} · out {total_out}]",
+                        file=sys.stderr,
+                    )
+                    return text or "[no text in response]"
+
+                # Run every requested tool, then send all results back together.
+                results = []
+                for block in out_message["content"]:
+                    if "toolUse" not in block:
+                        continue
+                    use = block["toolUse"]
+                    print(f"[call {use['name']} {json.dumps(use['input'])}]", file=sys.stderr)
+
+                    text, failed = await run_tool(mcp, use["name"], use["input"])
+                    results.append(
+                        {
+                            "toolResult": {
+                                "toolUseId": use["toolUseId"],
+                                "content": [{"text": text}],
+                                "status": "error" if failed else "success",
+                            }
+                        }
+                    )
+
+                messages.append({"role": "user", "content": results})
+
+            return (
+                f"[stopped after {MAX_ITERATIONS} tool turns without a final answer — "
+                "raise MAX_ITERATIONS or narrow the question]"
+            )
+
+
+def main() -> int:
+    if len(sys.argv) < 4:
+        print(__doc__)
+        return 2
+
+    principal, tenant_id, question = sys.argv[1], sys.argv[2], " ".join(sys.argv[3:])
+
+    try:
+        session = Session(principal=principal, tenant_id=tenant_id)
+    except NotEntitled as e:
+        # Never reaches the model, so an unauthorized question costs nothing.
+        print(f"denied: {e}", file=sys.stderr)
+        return 1
+
+    print(f"[{MODEL} · {REGION}]", file=sys.stderr)
+    print(asyncio.run(ask(session, question)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

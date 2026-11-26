@@ -1,0 +1,35 @@
+"""Bedrock client and model id, in one place.
+
+Why boto3 Converse and not the Anthropic SDK's Bedrock (Mantle) client: the Mantle
+endpoint in this account answers `The model 'us.anthropic.claude-sonnet-4-6' does not
+exist` for every id we can actually call. It serves the 5.x family, and this sandbox is
+entitled to none of those. See wiki/decisions/0006-bedrock-client.md.
+
+Models this account can actually invoke (probed 2026-11-23, us-east-2). Every one needs
+the `us.` inference-profile prefix — bare ids return "needs inference profile":
+
+    us.anthropic.claude-sonnet-4-6            <- default, cheapest of the three
+    us.anthropic.claude-opus-4-6-v1           <- when quality matters more than cost
+    us.anthropic.claude-opus-4-5-20251101-v1:0
+
+Everything 5.x returns "not available for this account".
+"""
+
+import os
+
+import boto3
+from dotenv import load_dotenv
+
+load_dotenv()
+
+REGION = os.environ.get("AWS_REGION", "us-east-2")
+MODEL = os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
+EMBED_MODEL = os.environ.get("BEDROCK_EMBED_MODEL_ID", "amazon.titan-embed-text-v2:0")
+
+
+def runtime():
+    return boto3.client("bedrock-runtime", region_name=REGION)
+
+
+def agent_runtime():
+    return boto3.client("bedrock-agent-runtime", region_name=REGION)
