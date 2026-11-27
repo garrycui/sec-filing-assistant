@@ -85,9 +85,13 @@ def emit(metrics: dict[str, float], tenant: str = "", blocked: bool = False) -> 
                         # are mostly numeric, another's mostly narrative, and the
                         # cost profiles differ.
                         "Dimensions": [["Tenant"], []],
+                        # Blocked is declared here, not just carried in the
+                        # payload. A field CloudWatch is not told about stays a
+                        # log field and never becomes a metric — which made the
+                        # block rate unqueryable while looking present.
                         "Metrics": [
                             {"Name": name, "Unit": _UNITS.get(name, "None")}
-                            for name in metrics
+                            for name in [*metrics, "Blocked"]
                         ],
                     }
                 ],

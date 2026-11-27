@@ -163,6 +163,46 @@ async def ask(
     on_event=None,
     conversation_id: str = "",
 ) -> Answer:
+    """Answer one question, and emit its metrics however it ends.
+
+    The metrics live here rather than beside each `return` because they were
+    written that way first and it went wrong twice: a question blocked at the
+    input emitted nothing, so the block rate — one of the two things the metrics
+    exist to show — was always zero; and a question that died on a Bedrock error
+    emitted nothing either, so the expensive failures were the invisible ones.
+
+    One exit point, one emit, in a `finally` so an exception is measured too.
+    """
+    timer = telemetry.Timer()
+    started = time.perf_counter()
+    answer: Answer | None = None
+
+    try:
+        answer = await _run(session, question, verbose, on_event, conversation_id, timer)
+        return answer
+    finally:
+        telemetry.emit(
+            {
+                "InputTokens": answer.input_tokens if answer else 0,
+                "OutputTokens": answer.output_tokens if answer else 0,
+                "ModelTurns": answer.turns if answer else 0,
+                "ToolCalls": len(answer.calls) if answer else 0,
+                "LatencyMs": (time.perf_counter() - started) * 1000,
+                **timer.totals,
+            },
+            tenant=session.tenant_id,
+            blocked=bool(answer.blocked) if answer else True,
+        )
+
+
+async def _run(
+    session: Session,
+    question: str,
+    verbose: bool,
+    on_event,
+    conversation_id: str,
+    timer: "telemetry.Timer",
+) -> Answer:
     """Answer one question.
 
     `conversation_id` makes the turn part of a conversation: earlier turns are
@@ -177,8 +217,6 @@ async def ask(
     never given anything the caller could not already see in the returned Answer.
     """
     client = runtime()
-    timer = telemetry.Timer()
-    started = time.perf_counter()
 
     def emit(kind: str, **payload) -> None:
         if on_event:
@@ -203,22 +241,6 @@ async def ask(
     log(f"[guardrail in: {incoming}]")
     emit("guardrail", where="input", verdict=str(incoming), blocked=incoming.intervened)
     if incoming.intervened:
-        # Metrics on this path too. The first version only emitted after a full
-        # answer, which meant every input-blocked request was invisible — and the
-        # block rate was one of the two things the metrics existed to show.
-        telemetry.emit(
-            {
-                "InputTokens": 0,
-                "OutputTokens": 0,
-                "ModelTurns": 0,
-                "ToolCalls": 0,
-                "PriorTurns": len(prior),
-                "LatencyMs": (time.perf_counter() - started) * 1000,
-                **timer.totals,
-            },
-            tenant=session.tenant_id,
-            blocked=True,
-        )
         return Answer(
             text=incoming.message or guardrails.BLOCKED_FALLBACK,
             calls=[],
@@ -324,20 +346,6 @@ async def ask(
                     # next turn — the guardrail would have to catch it twice, and
                     # the second time it would be quoting itself.
                     memory.record(session, conversation_id, question, answer.text)
-
-                    telemetry.emit(
-                        {
-                            "InputTokens": answer.input_tokens,
-                            "OutputTokens": answer.output_tokens,
-                            "ModelTurns": answer.turns,
-                            "ToolCalls": len(answer.calls),
-                            "PriorTurns": len(prior),
-                            "LatencyMs": (time.perf_counter() - started) * 1000,
-                            **timer.totals,
-                        },
-                        tenant=session.tenant_id,
-                        blocked=answer.blocked,
-                    )
 
                     return answer
 

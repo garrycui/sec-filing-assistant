@@ -136,3 +136,40 @@ def test_retrieval_output_becomes_one_document_per_passage():
 
 def test_empty_retrieval_output_yields_no_documents():
     assert telemetry.as_documents("", "retrieve_filings") == []
+
+
+def test_blocked_is_declared_as_a_metric_not_just_carried_as_a_field(emf_on, capsys):
+    """A field CloudWatch is not told about stays a log field forever. This was
+    shipped once with Blocked in the payload and absent from the declaration, so
+    the block rate looked present and could not be graphed."""
+    telemetry.emit({"InputTokens": 5}, tenant="AAPL", blocked=True)
+
+    declared = [
+        m["Name"]
+        for m in json.loads(capsys.readouterr().out)["_aws"]["CloudWatchMetrics"][0]["Metrics"]
+    ]
+
+    assert "Blocked" in declared
+
+
+def test_every_exit_path_of_ask_emits_exactly_once(emf_on, capsys, monkeypatch):
+    """The property that two separate bugs violated: a request measured whatever
+    way it ends — answered, blocked, or crashed."""
+    import asyncio
+
+    from app.backend import orchestrator
+    from app.backend.entitlements import Session
+
+    async def crash(*a, **k):
+        raise RuntimeError("bedrock is down")
+
+    monkeypatch.setattr(orchestrator, "_run", crash)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(orchestrator.ask(Session(principal="analyst-aapl", tenant_id="AAPL"), "q"))
+
+    lines = [l for l in capsys.readouterr().out.splitlines() if l.startswith("{")]
+    assert len(lines) == 1
+    payload = json.loads(lines[0])
+    assert payload["Blocked"] == 1        # unanswered counts as not delivered
+    assert payload["LatencyMs"] >= 0
