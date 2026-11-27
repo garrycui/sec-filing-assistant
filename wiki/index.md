@@ -124,6 +124,22 @@ rules that were stated clearly — not that it generalises, or survives answers 
 to slip past it. Fourteen author-labelled items catch a judge that waves bad answers
 through. They are not evidence of much beyond that.
 
+## Telling a retrieval problem from a model problem
+
+Two scorers over the same trace, measured:
+
+| retrieved context | groundedness | sufficiency | what to fix |
+|---|---|---|---|
+| covers the question | yes | yes | nothing |
+| the index missed it | no | **no** | the index — the model never had a chance |
+| covers it, answer wanders | no | yes | the prompt or the model |
+
+Sufficiency is the one that assigns blame, and it needs ground truth
+(`expected_facts` on the case) because "could this context have answered the
+question" is meaningless without knowing what the answer was. Both read RETRIEVER
+spans out of an MLflow trace, which is why tracing had to exist before this check
+could.
+
 ## Verified facts (so they are not re-litigated)
 - The Anthropic use case form **can be submitted from the member account** — it does not
   have to be done at the organization's management account, despite the console banner

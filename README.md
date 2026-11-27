@@ -26,7 +26,9 @@ MCP client.
 | MLflow judges (Databricks) | ✅ second opinion, different model and budget |
 | Conversation memory | ✅ AgentCore, tenant bound into the actor id |
 | Judge alignment | ✅ 14 hand-labelled answers; grounding fails, Guidelines holds |
-| CI | ✅ 135 offline tests on every push |
+| Observability | ✅ EMF metrics, MLflow traces, dashboard, 2 alarms |
+| Retrieval quality | ✅ groundedness vs sufficiency splits the blame |
+| CI | ✅ 149 offline tests on every push |
 | Web client (React + FastAPI, SSE) | ✅ deployed — CloudFront + Lambda, streaming |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes

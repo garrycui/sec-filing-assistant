@@ -30,6 +30,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,7 +38,7 @@ from botocore.exceptions import ClientError
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from app.backend import guardrails, memory
+from app.backend import guardrails, memory, telemetry
 from app.backend.bedrock import MODEL, REGION, runtime
 from app.backend.entitlements import NotEntitled, Session
 
@@ -176,6 +177,8 @@ async def ask(
     never given anything the caller could not already see in the returned Answer.
     """
     client = runtime()
+    timer = telemetry.Timer()
+    started = time.perf_counter()
 
     def emit(kind: str, **payload) -> None:
         if on_event:
@@ -189,9 +192,14 @@ async def ask(
     # instead of a tool loop, and nothing reaches the model or the tenant's data.
     # Load before spending anything: a conversation whose stored tenant does not
     # match this session must stop here, not after a model call.
-    prior = memory.load(session, conversation_id)
+    with telemetry.span("memory.load", "MEMORY", conversation=conversation_id):
+        with timer.phase("MemoryMs"):
+            prior = memory.load(session, conversation_id)
 
-    incoming = guardrails.check_input(question)
+    with telemetry.span("guardrail.input", "GUARDRAIL") as guard_span:
+        with timer.phase("GuardrailMs"):
+            incoming = guardrails.check_input(question)
+        guard_span.set_outputs({"verdict": str(incoming)})
     log(f"[guardrail in: {incoming}]")
     emit("guardrail", where="input", verdict=str(incoming), blocked=incoming.intervened)
     if incoming.intervened:
@@ -225,13 +233,15 @@ async def ask(
 
             for turn in range(MAX_ITERATIONS):
                 try:
-                    resp = client.converse(
-                        modelId=MODEL,
-                        system=[{"text": SYSTEM}],
-                        messages=messages,
-                        toolConfig=tool_config,
-                        inferenceConfig={"maxTokens": 4000},
-                    )
+                    with telemetry.span("model.converse", "LLM", turn=turn + 1):
+                        with timer.phase("ModelMs"):
+                            resp = client.converse(
+                                modelId=MODEL,
+                                system=[{"text": SYSTEM}],
+                                messages=messages,
+                                toolConfig=tool_config,
+                                inferenceConfig={"maxTokens": 4000},
+                            )
                 except ClientError as e:
                     # A stack trace here is noise: the causes are all account
                     # configuration, and the API message already says which.
@@ -270,9 +280,14 @@ async def ask(
                     # Score the answer against what the tools actually returned.
                     # This is the layer aimed at the failure this project found:
                     # correct cited figures followed by an unsourced explanation.
-                    outgoing = guardrails.check_output(
-                        question, answer.text, answer.evidence()
-                    )
+                    with telemetry.span("guardrail.output", "GUARDRAIL") as out_span:
+                        with timer.phase("GuardrailMs"):
+                            outgoing = guardrails.check_output(
+                                question, answer.text, answer.evidence()
+                            )
+                        out_span.set_outputs(
+                            {"verdict": str(outgoing), "scores": outgoing.scores}
+                        )
                     log(f"[guardrail out: {outgoing}]")
                     emit(
                         "guardrail",
@@ -293,6 +308,20 @@ async def ask(
                     # next turn — the guardrail would have to catch it twice, and
                     # the second time it would be quoting itself.
                     memory.record(session, conversation_id, question, answer.text)
+
+                    telemetry.emit(
+                        {
+                            "InputTokens": answer.input_tokens,
+                            "OutputTokens": answer.output_tokens,
+                            "ModelTurns": answer.turns,
+                            "ToolCalls": len(answer.calls),
+                            "PriorTurns": len(prior),
+                            "LatencyMs": (time.perf_counter() - started) * 1000,
+                            **timer.totals,
+                        },
+                        tenant=session.tenant_id,
+                        blocked=answer.blocked,
+                    )
 
                     return answer
 

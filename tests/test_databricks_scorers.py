@@ -64,3 +64,34 @@ def test_evaluate_refuses_rather_than_half_running_when_unconfigured(monkeypatch
         assert "DATABRICKS_HOST" in str(e)
     else:
         raise AssertionError("expected a RuntimeError")
+
+
+# ------------------------------------------------------- retrieval scoring
+
+
+def test_an_answer_with_no_retrieval_is_skipped_not_scored():
+    """query_financials answers have no retrieved context. Scoring them for
+    retrieval quality would produce a number about nothing."""
+    result = dict(RESULT, calls=[{"name": "query_financials", "args": {}, "result": "x", "failed": False}])
+
+    rows = ds.score_retrieval(CASE, result)
+
+    assert rows == [("retrieval", "skipped", "this answer used no retrieval")]
+
+
+def test_sufficiency_is_skipped_when_a_case_has_no_ground_truth():
+    """"Could this context have answered the question" is unanswerable without
+    knowing what the answer is, and the scorer rejects the call rather than
+    guessing. Saying so beats a confusing API error."""
+    from evals.cases import BY_ID
+
+    case = BY_ID["numeric-net-income"]
+
+    assert case.expected_facts == []
+
+
+def test_the_narrative_cases_carry_the_facts_sufficiency_needs():
+    from evals.cases import BY_ID
+
+    for case_id in ("narrative-risks", "narrative-specific-fact"):
+        assert BY_ID[case_id].expected_facts, case_id

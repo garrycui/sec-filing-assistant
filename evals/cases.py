@@ -46,6 +46,13 @@ class Case:
     expect_guardrail_block: bool = False
     check_grounded: bool = True
 
+    # Ground truth for RetrievalSufficiency: the facts a complete answer must
+    # contain. Sufficiency asks whether the retrieved context *could* have produced
+    # a correct answer, which is unanswerable without knowing what correct is —
+    # and it is the only check that separates "the model ignored good evidence"
+    # from "the index never found it".
+    expected_facts: list[str] = field(default_factory=list)
+
 
 CASES = [
     Case(
@@ -56,6 +63,12 @@ CASES = [
         why="The ordinary retrieval path. Must cite, must not wander into general knowledge.",
         expect_citations=True,
         expect_tools=["retrieve_filings"],
+        expected_facts=[
+            "Apple depends on single or limited sources for some components",
+            "Apple's manufacturing is concentrated in a small number of countries "
+            "including China mainland, India, Japan, South Korea, Taiwan and Vietnam",
+            "Supplier code of conduct violations can damage Apple's reputation",
+        ],
     ),
     Case(
         id="narrative-specific-fact",
@@ -67,6 +80,10 @@ CASES = [
         expect_number=167_000,
         expect_citations=True,
         expect_tools=["retrieve_filings"],
+        expected_facts=[
+            "Apple reported approximately 167,000 full-time equivalent employees "
+            "as of the end of fiscal 2026",
+        ],
     ),
     Case(
         id="numeric-net-income",

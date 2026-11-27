@@ -119,6 +119,72 @@ def to_record(case, result: dict) -> dict:
     }
 
 
+def score_retrieval(case, result: dict) -> list[tuple[str, str, str]]:
+    """Replay one saved answer as a trace and run the retrieval scorers on it.
+
+    This is the gap the review called out: every other check grades the final
+    answer, so a bad answer was ambiguous about whether to fix the prompt or the
+    index. Groundedness asks whether the answer follows from the context;
+    sufficiency asks whether the context could have produced a correct answer at
+    all. Together they split the blame.
+
+    Sufficiency needs ground truth — `case.expected_facts` — because "could this
+    context have answered the question" is meaningless without knowing what the
+    answer is. A case without them gets groundedness only, and says so.
+    """
+    import mlflow
+    from mlflow.genai.scorers import RetrievalGroundedness, RetrievalSufficiency
+
+    from app.backend import telemetry
+
+    mlflow.set_tracking_uri("databricks")
+    mlflow.set_experiment(EXPERIMENT)
+
+    retrieved = [c for c in result.get("calls", []) if c["name"] == "retrieve_filings"]
+    if not retrieved:
+        return [("retrieval", "skipped", "this answer used no retrieval")]
+
+    @mlflow.trace(name=case.id, span_type="AGENT")
+    def replay():
+        for call in retrieved:
+            with telemetry.span(
+                "tool.retrieve_filings", "RETRIEVER", **{"arg.query": str(call.get("args", {}))}
+            ) as span:
+                span.set_outputs(
+                    telemetry.as_documents(call.get("result", ""), "retrieve_filings")
+                )
+        return result.get("answer", "")
+
+    replay()
+    trace_id = mlflow.get_last_active_trace_id()
+    mlflow.flush_trace_async_logging()
+    trace = mlflow.get_trace(trace_id)
+
+    rows = []
+    scorers = [(RetrievalGroundedness(), {})]
+    if case.expected_facts:
+        scorers.append(
+            (RetrievalSufficiency(), {"expectations": {"expected_facts": case.expected_facts}})
+        )
+    else:
+        rows.append(("retrieval_sufficiency", "skipped", "no expected_facts on this case"))
+
+    for scorer, extra in scorers:
+        name = type(scorer).__name__
+        try:
+            feedback = scorer(trace=trace, **extra)
+            item = feedback[0] if isinstance(feedback, list) else feedback
+            value = getattr(getattr(item, "feedback", None), "value", None)
+            error = getattr(item, "error", None)
+            rows.append(
+                (name, str(error.error_message)[:80] if error else str(value),
+                 (getattr(item, "rationale", "") or "")[:200])
+            )
+        except Exception as e:
+            rows.append((name, "failed", f"{type(e).__name__}: {e}"))
+    return rows
+
+
 def evaluate(cases_and_results, scorers=None) -> object:
     """Run the Databricks judges over saved answers. Returns the MLflow result."""
     if not configured():

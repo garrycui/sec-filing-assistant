@@ -46,6 +46,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.backend.bedrock import MODEL, REGION  # noqa: E402
+from scripts._dashboard import ensure_alarms, ensure_dashboard  # noqa: E402
 
 NAME = "aichat"
 FUNCTION = f"{NAME}-api"
@@ -242,6 +243,10 @@ def deploy_api(boto, account: str, env: dict[str, str]) -> str:
         "GUARDRAIL_VERSION": env.get("GUARDRAIL_VERSION", ""),
         "AGENTCORE_MEMORY_ID": env.get("AGENTCORE_MEMORY_ID", ""),
         "DATABRICKS_SECRET_ARN": secret_arn,
+        # Tracing is a round trip to Databricks per span batch, so it stays off in
+        # the deployed function; EMF metrics are free and turn themselves on when
+        # AWS_LAMBDA_FUNCTION_NAME is present.
+        "MLFLOW_TRACING": env.get("MLFLOW_TRACING", "0"),
     }
     config = dict(
         Role=role_arn,
@@ -627,6 +632,10 @@ def main() -> int:
 
     if args.web or both:
         deploy_web(session, account, dist_id, bucket)
+
+    cloudwatch = session.client("cloudwatch", region_name=REGION)
+    ensure_dashboard(cloudwatch, REGION, log)
+    ensure_alarms(cloudwatch, REGION, log)
 
     print(f"\n  https://{domain}\n")
     print("  A new distribution takes 5-10 minutes to finish deploying.")
