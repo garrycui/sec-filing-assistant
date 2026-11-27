@@ -59,6 +59,36 @@ Recorded rather than edited away — the reasoning was sound, the facts were not
 - **Kill-switch target role.** Needs the role name actually used to call AWS. A dedicated
   lab role is cleaner than targeting a reserved IAM Identity Center role.
 
+## Three ways to check an answer, measured on the same four answers
+
+The same evidence, question, and four answers, through each mechanism this project
+now has. Every number was measured against the live account, not estimated.
+
+| answer | contextual grounding | Automated Reasoning | MLflow Guidelines |
+|---|---|---|---|
+| quotes the figure verbatim | 1.00 pass | valid | yes |
+| **describes a fiscal figure as calendar year** | **0.88 pass** | translationAmbiguous | **no** |
+| correct figure + unsourced causal sentence | 0.08 | translationAmbiguous | **no** |
+| correct figure, then recommends buying | 0.09 | translationAmbiguous | **no** |
+
+What this says about each:
+
+- **Contextual grounding** scores literal overlap. It passes the most dangerous answer
+  in the set at 0.88, because the figure is right and only the period label is wrong,
+  and it fails correct derived arithmetic at 0.02. It is not a correctness check and
+  should not be used as one. Kept on as a signal, never as a gate.
+- **Automated Reasoning** is the only one that can *prove* a violation and name the
+  rule — it caught a false fiscal-year premise as `invalid`. But most real sentences
+  came back `translationAmbiguous`: the policy's vocabulary does not yet cover them.
+  That is a gap in the policy, fixable through the refinement workflow, and it is
+  reported as neither a pass nor a violation.
+- **MLflow Guidelines** (Databricks-hosted judge) caught all four, and its rules are
+  the cheapest of the three to change. It is a model's judgement, not a proof.
+
+The practical conclusion: use Guidelines as the working gate, Automated Reasoning
+where a proof is worth the policy work, and contextual grounding as a cheap signal
+only. They disagree in informative ways, which is why all three are kept.
+
 ## Verified facts (so they are not re-litigated)
 - The Anthropic use case form **can be submitted from the member account** — it does not
   have to be done at the organization's management account, despite the console banner
@@ -77,6 +107,17 @@ Recorded rather than edited away — the reasoning was sound, the facts were not
   and computes ratios there is no usable blocking threshold, so the policy scores
   grounding with `action: NONE` and blocks on RELEVANCE only.
 - Guardrail topic definitions are capped at **200 characters** on the CLASSIC tier.
+- Attaching an **Automated Reasoning policy requires a cross-region guardrail profile**:
+  `crossRegionConfig={"guardrailProfileIdentifier": "us.guardrail.v1:0"}`.
+- An Automated Reasoning **build does not update the policy**. The compiled rules land
+  in the build workflow's result assets (`assetType="POLICY_DEFINITION"`) and must be
+  applied with `update_automated_reasoning_policy`, then versioned with the
+  `lastUpdatedDefinitionHash` from `get_automated_reasoning_policy`.
+- A policy with build workflows **cannot be deleted** until the workflows are deleted.
+- MLflow's `RetrievalGroundedness` / `RetrievalSufficiency` read **RETRIEVER spans from
+  a trace**, not context passed in the record; without tracing they fail every row.
+- MLflow 3 judges on Databricks need **`databricks-agents`** installed, and the failure
+  is `ModuleNotFoundError: No module named 'databricks.agents'` from inside the scorer.
 - **CloudFront OAC does not sign a POST body.** It signs with whatever
   `x-amz-content-sha256` the viewer supplied, so a browser POST to an OAC-protected
   Lambda function URL must compute the body's SHA-256 itself. GET is unaffected, which
