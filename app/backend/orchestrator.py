@@ -203,6 +203,22 @@ async def ask(
     log(f"[guardrail in: {incoming}]")
     emit("guardrail", where="input", verdict=str(incoming), blocked=incoming.intervened)
     if incoming.intervened:
+        # Metrics on this path too. The first version only emitted after a full
+        # answer, which meant every input-blocked request was invisible — and the
+        # block rate was one of the two things the metrics existed to show.
+        telemetry.emit(
+            {
+                "InputTokens": 0,
+                "OutputTokens": 0,
+                "ModelTurns": 0,
+                "ToolCalls": 0,
+                "PriorTurns": len(prior),
+                "LatencyMs": (time.perf_counter() - started) * 1000,
+                **timer.totals,
+            },
+            tenant=session.tenant_id,
+            blocked=True,
+        )
         return Answer(
             text=incoming.message or guardrails.BLOCKED_FALLBACK,
             calls=[],
