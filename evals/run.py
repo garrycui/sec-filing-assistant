@@ -64,8 +64,19 @@ async def run_case(case) -> dict:
             "seconds": round(time.time() - started, 1),
         }
 
+    # A conversation id per case, so setup turns and the graded turn share memory
+    # while cases stay independent of one another.
+    conversation_id = f"eval-{case.id.replace('_', '-')}"
+
     try:
-        answer: Answer = await ask(session, case.question, verbose=False)
+        for setup in getattr(case, "setup_turns", []):
+            await ask(
+                session, setup, verbose=False, conversation_id=conversation_id
+            )
+
+        answer: Answer = await ask(
+            session, case.question, verbose=False, conversation_id=conversation_id
+        )
     except Exception as e:
         return {
             "id": case.id,
@@ -86,6 +97,7 @@ async def run_case(case) -> dict:
         "output_guard": answer.output_guard,
         "calls": [asdict(c) for c in answer.calls],
         "turns": answer.turns,
+        "setup_turns": len(getattr(case, "setup_turns", [])),
         "input_tokens": answer.input_tokens,
         "output_tokens": answer.output_tokens,
         "seconds": round(time.time() - started, 1),

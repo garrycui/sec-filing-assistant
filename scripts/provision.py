@@ -306,6 +306,37 @@ def ensure_data_source(kb_id: str, docs_bucket: str) -> str:
 # ---------------------------------------------------------------------------- main
 
 
+def ensure_memory() -> str:
+    """AgentCore Memory for conversation state. Returns the memory id.
+
+    Events expire after 7 days. This is a demo corpus of public filings, not a
+    record anyone needs to keep, and an expiry that short means a mistake in how
+    conversations are stored cannot accumulate quietly for months.
+
+    No memory strategies are configured. The summary and semantic strategies run
+    models over stored events; enabling them here would add per-event model cost on
+    an account with a daily ceiling, and nothing has exercised them yet. When they
+    are turned on, the namespace must carry the actor — "/conversations/{actorId}" —
+    so an extracted summary cannot outlive the tenant boundary its source events
+    were written under.
+    """
+    client = boto3.client("bedrock-agentcore-control", region_name=REGION)
+
+    for page in client.get_paginator("list_memories").paginate():
+        for memory in page.get("memories", []):
+            if memory.get("id", "").startswith(f"{NAME}_conversations"):
+                log("memory", f"exists ({memory['id']})")
+                return memory["id"]
+
+    created = client.create_memory(
+        name=f"{NAME}_conversations",
+        description="Conversation turns, namespaced by principal and tenant.",
+        eventExpiryDuration=7,
+    )["memory"]
+    log("memory", f"created ({created['id']})")
+    return created["id"]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--budget-email", help="address for budget alerts; omit to skip alerts")
@@ -324,6 +355,7 @@ def main() -> int:
     role_arn = ensure_kb_role(acct, docs_bucket, index_arn)
     kb_id = ensure_knowledge_base(acct, role_arn, vb_arn, index_arn)
     ds_id = ensure_data_source(kb_id, docs_bucket)
+    memory_id = ensure_memory()
     guardrail_id, guardrail_version = ensure_guardrail(
         boto3.client("bedrock", region_name=REGION), log
     )
@@ -335,6 +367,7 @@ def main() -> int:
     print(f"  DATA_SOURCE_ID={ds_id}")
     print(f"  GUARDRAIL_ID={guardrail_id}")
     print(f"  GUARDRAIL_VERSION={guardrail_version}")
+    print(f"  AGENTCORE_MEMORY_ID={memory_id}")
     print("\nnext:  python scripts/ingest.py --bucket " + docs_bucket)
     return 0
 

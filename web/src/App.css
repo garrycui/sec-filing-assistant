@@ -171,4 +171,20 @@ footer {
   color: var(--dim);
   font: 11px ui-monospace, monospace;
   padding: 0 0 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
 }
+
+.reset {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--dim);
+  border-radius: 6px;
+  padding: 3px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.reset:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.reset:disabled { opacity: 0.4; cursor: default; }

@@ -23,7 +23,7 @@ def client():
 def never_asks(monkeypatch):
     """Fails the test if the orchestrator is reached at all."""
 
-    async def boom(*a, **k):
+    async def boom(*a, **k):  # noqa: ANN002
         raise AssertionError("the orchestrator was called; the gate let a request past")
 
     monkeypatch.setattr(main, "ask", boom)
@@ -82,13 +82,18 @@ def test_the_client_cannot_widen_its_access_by_asking(client, never_asks):
 
 
 def stub_answer(monkeypatch, answer: Answer, events=()):
-    async def fake(session, question, verbose=True, on_event=None):
+    seen = {}
+
+    async def fake(session, question, verbose=True, on_event=None, conversation_id=""):
+        seen["conversation_id"] = conversation_id
+        seen["tenant"] = session.tenant_id
         for kind, payload in events:
             if on_event:
                 on_event(kind, payload)
         return answer
 
     monkeypatch.setattr(main, "ask", fake)
+    return seen
 
 
 def frames(text: str) -> list[tuple[str, dict]]:
@@ -185,3 +190,45 @@ def test_an_overlong_question_is_rejected_by_validation(client, never_asks):
     )
 
     assert res.status_code == 422
+
+
+# ------------------------------------------------------------- conversations
+
+
+def test_a_conversation_id_reaches_the_orchestrator(client, monkeypatch):
+    seen = stub_answer(
+        monkeypatch,
+        Answer(text="ok", calls=[], turns=1, input_tokens=0, output_tokens=0),
+    )
+
+    client.post(
+        "/api/ask",
+        json={"tenant": "AAPL", "question": "and the year before?", "conversation_id": "abc123"},
+        headers={"X-Principal": "analyst-aapl"},
+    )
+
+    assert seen["conversation_id"] == "abc123"
+
+
+def test_the_answer_event_echoes_the_conversation_id(client, monkeypatch):
+    stub_answer(monkeypatch, Answer(text="ok", calls=[], turns=1, input_tokens=0, output_tokens=0))
+
+    res = client.post(
+        "/api/ask",
+        json={"tenant": "AAPL", "question": "q", "conversation_id": "abc123"},
+        headers={"X-Principal": "analyst-aapl"},
+    )
+
+    assert dict(frames(res.text))["answer"]["conversation_id"] == "abc123"
+
+
+def test_a_conversation_id_with_odd_characters_is_rejected(client, never_asks):
+    """It becomes part of an AgentCore address. Anything outside the id character
+    class is refused here rather than failing deep inside a memory call."""
+    for bad in ("../other", "a b", "x" * 100, "drop/table"):
+        res = client.post(
+            "/api/ask",
+            json={"tenant": "AAPL", "question": "q", "conversation_id": bad},
+            headers={"X-Principal": "analyst-aapl"},
+        )
+        assert res.status_code == 422, bad

@@ -42,7 +42,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.backend import guardrails
+from app.backend import guardrails, memory
 from app.backend.bedrock import MODEL, REGION
 from app.backend.entitlements import NotEntitled, Session, allowed_tenants
 from app.backend.orchestrator import ask
@@ -76,6 +76,11 @@ def principal_of(header: str | None) -> str:
 class AskRequest(BaseModel):
     tenant: str = Field(min_length=1, max_length=10)
     question: str = Field(min_length=1, max_length=2000)
+    # Opaque to the client and scoped by the server: memory is addressed by
+    # principal and tenant, so a guessed id reaches a namespace the caller is
+    # already entitled to and nothing else. The pattern keeps it to the character
+    # class AgentCore accepts in an id.
+    conversation_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
 
 
 @app.get("/api/session")
@@ -93,6 +98,7 @@ def session(x_principal: str | None = Header(default=None)) -> dict:
         "model": MODEL,
         "region": REGION,
         "guardrail": guardrails.describe(),
+        "memory": "on" if memory.configured() else "off",
     }
 
 
@@ -126,7 +132,13 @@ def ask_endpoint(body: AskRequest, x_principal: str | None = Header(default=None
         def run() -> None:
             try:
                 answer = asyncio.run(
-                    ask(user_session, body.question, verbose=False, on_event=on_event)
+                    ask(
+                        user_session,
+                        body.question,
+                        verbose=False,
+                        on_event=on_event,
+                        conversation_id=body.conversation_id,
+                    )
                 )
                 result["answer"] = answer
             except Exception as e:  # surfaced to the client as an error event
@@ -159,6 +171,7 @@ def ask_endpoint(body: AskRequest, x_principal: str | None = Header(default=None
                 "input_tokens": answer.input_tokens,
                 "output_tokens": answer.output_tokens,
                 "output_guard": answer.output_guard,
+                "conversation_id": body.conversation_id,
             },
         )
 

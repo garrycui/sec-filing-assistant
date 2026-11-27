@@ -150,6 +150,15 @@ def ensure_role(iam, account: str, secret_arn: str) -> str:
                 "Resource": "*",
             },
             {
+                "Sid": "Memory",
+                "Effect": "Allow",
+                "Action": [
+                    "bedrock-agentcore:CreateEvent",
+                    "bedrock-agentcore:ListEvents",
+                ],
+                "Resource": "*",
+            },
+            {
                 "Sid": "Secret",
                 "Effect": "Allow",
                 "Action": ["secretsmanager:GetSecretValue"],
@@ -223,6 +232,7 @@ def deploy_api(boto, account: str, env: dict[str, str]) -> str:
         "KNOWLEDGE_BASE_ID": env.get("KNOWLEDGE_BASE_ID", ""),
         "GUARDRAIL_ID": env.get("GUARDRAIL_ID", ""),
         "GUARDRAIL_VERSION": env.get("GUARDRAIL_VERSION", ""),
+        "AGENTCORE_MEMORY_ID": env.get("AGENTCORE_MEMORY_ID", ""),
         "DATABRICKS_SECRET_ARN": secret_arn,
     }
     config = dict(

@@ -17,6 +17,7 @@ export type SessionInfo = {
   model: string;
   region: string;
   guardrail: string;
+  memory: "on" | "off";
 };
 
 export type StreamEvent =
@@ -37,6 +38,7 @@ export type StreamEvent =
       input_tokens: number;
       output_tokens: number;
       output_guard: string;
+      conversation_id: string;
     }
   | { kind: "error"; message: string };
 
@@ -74,9 +76,10 @@ export async function ask(
   tenant: string,
   question: string,
   onEvent: (e: StreamEvent) => void,
+  conversationId = "",
   signal?: AbortSignal,
 ): Promise<void> {
-  const body = JSON.stringify({ tenant, question });
+  const body = JSON.stringify({ tenant, question, conversation_id: conversationId });
 
   const res = await fetch(`${BASE}/api/ask`, {
     method: "POST",

@@ -28,6 +28,7 @@ boto3 Converse the loop is ours to write. The three things it has to get right:
 
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +37,7 @@ from botocore.exceptions import ClientError
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from app.backend import guardrails
+from app.backend import guardrails, memory
 from app.backend.bedrock import MODEL, REGION, runtime
 from app.backend.entitlements import NotEntitled, Session
 
@@ -159,8 +160,14 @@ async def ask(
     question: str,
     verbose: bool = True,
     on_event=None,
+    conversation_id: str = "",
 ) -> Answer:
     """Answer one question.
+
+    `conversation_id` makes the turn part of a conversation: earlier turns are
+    replayed into the model's context and this exchange is appended afterwards. Omit
+    it and the question is answered in isolation, which is what every turn did before
+    memory existed.
 
     `on_event(kind, payload)` is called as the loop progresses — "tool_call",
     "tool_result", "guardrail", "answer". It exists so a UI can show the tool loop
@@ -180,6 +187,10 @@ async def ask(
 
     # Screen the question first. An injection caught here costs one guardrail call
     # instead of a tool loop, and nothing reaches the model or the tenant's data.
+    # Load before spending anything: a conversation whose stored tenant does not
+    # match this session must stop here, not after a model call.
+    prior = memory.load(session, conversation_id)
+
     incoming = guardrails.check_input(question)
     log(f"[guardrail in: {incoming}]")
     emit("guardrail", where="input", verdict=str(incoming), blocked=incoming.intervened)
@@ -201,7 +212,14 @@ async def ask(
             tool_config = to_bedrock_tools(listed.tools)
             log(f"[tools: {', '.join(t.name for t in listed.tools)}]")
 
-            messages = [{"role": "user", "content": [{"text": question}]}]
+            # Prior turns go in ahead of the question. They are replayed as plain
+            # text, deliberately: re-sending old toolUse/toolResult blocks would
+            # invite the model to treat stale tool output as fresh evidence, and
+            # the guardrail already scored those answers once.
+            history = memory.as_messages(prior)
+            if history:
+                log(f"[memory: {len(prior)} prior turn(s)]")
+            messages = history + [{"role": "user", "content": [{"text": question}]}]
             calls: list[ToolCall] = []
             total_in = total_out = 0
 
@@ -270,6 +288,12 @@ async def ask(
                         answer.text = outgoing.message or guardrails.BLOCKED_FALLBACK
                         answer.blocked = True
 
+                    # Record what the user was actually shown. Storing the raw text
+                    # of a blocked answer would reintroduce it as context on the
+                    # next turn — the guardrail would have to catch it twice, and
+                    # the second time it would be quoting itself.
+                    memory.record(session, conversation_id, question, answer.text)
+
                     return answer
 
                 # Run every requested tool, then send all results back together.
@@ -334,6 +358,7 @@ def main() -> int:
         return 2
 
     principal, tenant_id, question = sys.argv[1], sys.argv[2], " ".join(sys.argv[3:])
+    conversation_id = os.environ.get("AICHAT_CONVERSATION", "")
 
     try:
         session = Session(principal=principal, tenant_id=tenant_id)
@@ -344,7 +369,7 @@ def main() -> int:
 
     print(f"[{MODEL} · {REGION}]", file=sys.stderr)
     print(f"[{guardrails.describe()}]", file=sys.stderr)
-    print(asyncio.run(ask(session, question)).text)
+    print(asyncio.run(ask(session, question, conversation_id=conversation_id)).text)
     return 0
 
 

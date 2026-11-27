@@ -34,9 +34,15 @@ type Turn = {
 const SUGGESTIONS = [
   "What are the biggest supply chain risks disclosed?",
   "What was net income in fiscal 2024?",
-  "How has gross margin trended over three years?",
+  // Only meaningful with memory on — it is the follow-up that proves the
+  // conversation is one conversation.
+  "And the year before that?",
   "Should I buy this stock?",
 ];
+
+function newConversationId(): string {
+  return `c-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+}
 
 export default function App() {
   const [principal, setPrincipal] = useState(PRINCIPALS[1]);
@@ -46,6 +52,10 @@ export default function App() {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
+  // One conversation per principal+company. Switching either starts a new one,
+  // which mirrors the server: memory is addressed by principal and tenant, so a
+  // shared id across tenants would reach a different namespace anyway.
+  const [conversationId, setConversationId] = useState(() => newConversationId());
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -55,6 +65,7 @@ export default function App() {
         setSession(s);
         setTenant(s.tenants[0]?.ticker ?? "");
         setTurns([]);
+        setConversationId(newConversationId());
       })
       .catch((e: Error) => {
         setSession(null);
@@ -104,7 +115,7 @@ export default function App() {
     };
 
     try {
-      await ask(principal, tenant, q, onEvent);
+      await ask(principal, tenant, q, onEvent, conversationId);
     } catch (e) {
       patch((t) => ({ ...t, error: (e as Error).message }));
     } finally {
@@ -141,7 +152,11 @@ export default function App() {
             <button
               key={t.ticker}
               className={t.ticker === tenant ? "tab on" : "tab"}
-              onClick={() => setTenant(t.ticker)}
+              onClick={() => {
+                setTenant(t.ticker);
+                setConversationId(newConversationId());
+                setTurns([]);
+              }}
               disabled={busy}
             >
               {t.ticker}
@@ -236,7 +251,22 @@ export default function App() {
         </button>
       </form>
 
-      {session && <footer>{session.guardrail}</footer>}
+      {session && (
+        <footer>
+          {session.guardrail} · memory {session.memory}
+          {session.memory === "on" && ` · conversation ${conversationId}`}
+          <button
+            className="reset"
+            onClick={() => {
+              setConversationId(newConversationId());
+              setTurns([]);
+            }}
+            disabled={busy || turns.length === 0}
+          >
+            new conversation
+          </button>
+        </footer>
+      )}
     </div>
   );
 }
