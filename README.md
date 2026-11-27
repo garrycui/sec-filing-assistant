@@ -15,9 +15,10 @@ MCP client.
 |---|---|
 | Knowledge Base on S3 Vectors | ✅ live — 205 documents from 6 filings, 0 failed |
 | Retrieval + tenant isolation | ✅ verified against the live index |
+| SQL guard + tenant CTE | ✅ verified against the live warehouse |
 | MCP server, 3 tools | ✅ |
 | Converse tool loop | ✅ written; blocked on Bedrock model access |
-| Databricks text-to-SQL | 🟡 code written, warehouse not yet connected |
+| Databricks text-to-SQL | ✅ live — 35,569 XBRL facts across 3 companies |
 | Guardrails, eval harness | ⬜ |
 
 **Current blocker:** Bedrock requires an Anthropic *use case details* form per account
