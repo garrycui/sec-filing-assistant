@@ -1,0 +1,49 @@
+name: tests
+
+# The suite is offline by construction — stub clients, no AWS calls, no model calls,
+# no spend. That is what makes running it on every push safe, and it is the reason
+# the tests were written that way rather than as integration tests.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run the suite
+        # No AWS credentials are present, so anything that reaches out fails here
+        # rather than passing quietly against a developer's account.
+        env:
+          AWS_DEFAULT_REGION: us-east-2
+          KNOWLEDGE_BASE_ID: kb-test
+        run: python -m pytest tests -q
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm --prefix web ci
+
+      - name: Typecheck
+        run: npx --prefix web tsc --noEmit --project web/tsconfig.app.json
+
+      - name: Build
+        run: npm --prefix web run build
