@@ -278,6 +278,11 @@ def main() -> int:
     ap.add_argument("--cases", help="comma-separated case ids; default is all")
     ap.add_argument("--no-judge", action="store_true", help="deterministic checks only")
     ap.add_argument("--grade-only", help="grade a saved run file instead of asking")
+    ap.add_argument(
+        "--trajectory",
+        action="store_true",
+        help="also run the Strands Evals trajectory evaluators (one model call each)",
+    )
     args = ap.parse_args()
 
     if args.grade_only:
@@ -304,6 +309,26 @@ def main() -> int:
 
     judge = None if args.no_judge else bedrock_judge
     graded = [grade(r, judge) for r in run["results"] if r["id"] in BY_ID]
+
+    if args.trajectory:
+        from evals import trajectory
+
+        evaluators = trajectory.default_evaluators(MODEL)
+        print()
+        print("Strands Evals — was the path right, not just the answer:")
+        for g in graded:
+            result = next(r for r in run["results"] if r["id"] == g.case_id)
+            if not result.get("calls"):
+                continue
+            for name, passed, score, reason in trajectory.evaluate(
+                BY_ID[g.case_id], result, evaluators
+            ):
+                mark = "PASS" if passed else "FAIL"
+                print(f"  {g.case_id:<30} {mark} {name} {score:.2f}  {reason[:90]}")
+                g.verdicts.append(
+                    graders.Verdict(name, passed, f"{score:.2f} {reason[:160]}")
+                )
+
     return report(graded, run)
 
 

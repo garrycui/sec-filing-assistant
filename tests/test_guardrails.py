@@ -161,3 +161,44 @@ def test_an_unconfigured_guardrail_skips_rather_than_silently_allowing(monkeypat
     assert a.intervened is False
     assert a.skipped is True
     assert "not configured" in str(a)
+
+
+# ------------------------------------------------- automated reasoning findings
+
+
+def ar(*findings):
+    return {
+        "action": "NONE",
+        "assessments": [{"automatedReasoningPolicy": {"findings": list(findings)}}],
+    }
+
+
+def test_a_valid_finding_is_recorded_and_does_not_block():
+    a = guardrails.check_output("q", "a", "e", client=Stub(ar({"valid": {}})))
+
+    assert a.intervened is False
+    assert a.contradicted is False
+    assert a.logic == ["valid"]
+
+
+def test_an_invalid_finding_names_the_rule_it_contradicts():
+    """The difference from a score: the answer did not 'look unsupported', it
+    contradicted a specific compiled rule, and the rule has an identifier."""
+    finding = {"invalid": {"rules": [{"identifier": "M1C8B53L0ZNK"}]}}
+    a = guardrails.check_output("q", "a", "e", client=Stub(ar(finding)))
+
+    assert a.contradicted is True
+    assert "M1C8B53L0ZNK" in a.reasons[0]
+    assert "invalid(M1C8B53L0ZNK)" in a.logic
+
+
+def test_translation_ambiguous_is_neither_a_pass_nor_a_contradiction():
+    """Measured against the live policy, most real answers land here: the sentence
+    does not map onto the policy's vocabulary. That is a gap in the policy, and it
+    must not read as either approval or a violation."""
+    a = guardrails.check_output("q", "a", "e", client=Stub(ar({"translationAmbiguous": {}})))
+
+    assert a.contradicted is False
+    assert a.intervened is False
+    assert a.logic == ["translationAmbiguous"]
+    assert "logic=translationAmbiguous" in str(a)

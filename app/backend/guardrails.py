@@ -72,14 +72,28 @@ class Assessment:
     message: str = ""
     scores: dict[str, float] = field(default_factory=dict)
     skipped: bool = False
+    # Automated Reasoning findings, as returned: "valid", "invalid",
+    # "satisfiable", "impossible", "translationAmbiguous", "noTranslations".
+    # Kept separate from `reasons` because an "invalid" here is a different kind of
+    # statement from a filter tripping — it means a claim contradicts a rule that
+    # was compiled into logic, and it names the rule.
+    logic: list[str] = field(default_factory=list)
+
+    @property
+    def contradicted(self) -> bool:
+        """A compiled rule was violated — distinct from a filter tripping."""
+        return any(f.startswith("invalid") for f in self.logic)
 
     def __str__(self) -> str:
         if self.skipped:
             return "guardrail not configured"
+        parts = [f"{k}={v:.2f}" for k, v in sorted(self.scores.items())]
+        if self.logic:
+            parts.append("logic=" + "/".join(sorted(set(self.logic))))
+        detail = " ".join(parts)
         if not self.intervened:
-            detail = " ".join(f"{k}={v:.2f}" for k, v in sorted(self.scores.items()))
             return f"passed{(' · ' + detail) if detail else ''}"
-        return f"blocked: {', '.join(self.reasons)}"
+        return f"blocked: {', '.join(self.reasons)}{(' · ' + detail) if detail else ''}"
 
 
 def _assess(response: dict) -> Assessment:
@@ -88,6 +102,7 @@ def _assess(response: dict) -> Assessment:
 
     reasons: list[str] = []
     scores: dict[str, float] = {}
+    logic: list[str] = []
 
     for assessment in response.get("assessments", []):
         for topic in assessment.get("topicPolicy", {}).get("topics", []):
@@ -116,6 +131,17 @@ def _assess(response: dict) -> Assessment:
             if f.get("action") in ("BLOCKED", "ANONYMIZED"):
                 reasons.append(f"PII: {f.get('type')}")
 
+        for finding in assessment.get("automatedReasoningPolicy", {}).get("findings", []):
+            for kind, body in finding.items():
+                rules = body.get("rules", []) if isinstance(body, dict) else []
+                named = ",".join(r.get("identifier", "?") for r in rules[:3])
+                logic.append(f"{kind}{'(' + named + ')' if named else ''}")
+                if kind == "invalid":
+                    # A claim that contradicts a compiled rule. Reported, not
+                    # blocked here: whether to withhold the answer is the caller's
+                    # call, and the orchestrator currently surfaces it instead.
+                    reasons.append(f"contradicts rule {named or 'in the policy'}")
+
     message = ""
     outputs = response.get("outputs", [])
     if intervened and outputs:
@@ -126,7 +152,13 @@ def _assess(response: dict) -> Assessment:
     if intervened and not reasons:
         reasons.append(f"guardrail intervened without a named policy (action={action})")
 
-    return Assessment(intervened=intervened, reasons=reasons, message=message, scores=scores)
+    return Assessment(
+        intervened=intervened,
+        reasons=reasons,
+        message=message,
+        scores=scores,
+        logic=logic,
+    )
 
 
 def check_input(question: str, client=None) -> Assessment:

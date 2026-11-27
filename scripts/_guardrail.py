@@ -117,6 +117,26 @@ CONFIG = {
 }
 
 
+def with_automated_reasoning(config: dict, policy_arn: str, version: str) -> dict:
+    """Attach a compiled Automated Reasoning policy version to the guardrail.
+
+    This is the layer the contextual grounding check could not be: it verifies an
+    answer against rules compiled into formal logic rather than scoring its overlap
+    with the source text, so a correctly derived figure and a confidently wrong
+    period label are finally distinguishable.
+
+    `confidenceThreshold` governs the natural-language-to-logic translation step, not
+    the solving. The solver is exact; deciding that "FY24" in a sentence means the
+    variable `fiscalYear` is the part that can be unsure.
+    """
+    out = dict(config)
+    out["automatedReasoningPolicyConfig"] = {
+        "policies": [f"{policy_arn}:{version}"],
+        "confidenceThreshold": 0.7,
+    }
+    return out
+
+
 def ensure_guardrail(client, log) -> tuple[str, str]:
     """Create or update the guardrail. Returns (id, version).
 
