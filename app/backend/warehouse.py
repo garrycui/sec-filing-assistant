@@ -19,6 +19,7 @@ Unity Catalog is the layer that makes claim 2 real in production: a token whose 
 has SELECT and nothing else. This module assumes that and does not rely on it.
 """
 
+import logging
 import os
 import re
 
@@ -26,6 +27,11 @@ from databricks import sql
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# The connector logs every HTTP round trip at INFO. In an MCP server that writes
+# its protocol to stdout and its diagnostics to stderr, that buries the tool trace
+# in several hundred lines of thrift chatter.
+logging.getLogger("databricks").setLevel(logging.WARNING)
 
 HOST = os.environ.get("DATABRICKS_HOST", "").replace("https://", "").rstrip("/")
 TOKEN = os.environ.get("DATABRICKS_TOKEN", "")

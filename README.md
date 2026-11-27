@@ -17,13 +17,17 @@ MCP client.
 | Retrieval + tenant isolation | ✅ verified against the live index |
 | SQL guard + tenant CTE | ✅ verified against the live warehouse |
 | MCP server, 3 tools | ✅ |
-| Converse tool loop | ✅ written; blocked on Bedrock model access |
+| Converse tool loop | ✅ live — cited answers over both data paths |
 | Databricks text-to-SQL | ✅ live — 35,569 XBRL facts across 3 companies |
 | Guardrails, eval harness | ⬜ |
 
-**Current blocker:** Bedrock requires an Anthropic *use case details* form per account
-before any Claude model will answer. Retrieval is unaffected (it uses Titan embeddings);
-only generation is gated.
+The whole flow runs: a question goes in, the model picks tools, and the answer comes
+back with citations. A narrative question is answered from the filings, a numeric one
+from SQL, and a request for another company is refused.
+
+**Known gap:** the model grounds every figure in a tool result, then sometimes closes
+with an unsourced causal claim. A prompt rule did not stop it. That is what the eval
+harness is for, and it is the next thing to build.
 
 ## The two design decisions that matter
 

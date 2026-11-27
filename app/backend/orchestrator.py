@@ -190,6 +190,15 @@ async def ask(session: Session, question: str) -> str:
 
 
 def main() -> int:
+    # Windows consoles default to cp1252, which cannot encode most of what a model
+    # writes — an em dash or an emoji in the answer crashes the print, after the
+    # question has already been paid for. Replace rather than raise.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
     if len(sys.argv) < 4:
         print(__doc__)
         return 2

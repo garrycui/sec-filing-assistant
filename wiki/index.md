@@ -48,10 +48,25 @@ Recorded rather than edited away — the reasoning was sound, the facts were not
   unconfirmed. Current behaviour: the orchestrator detects `stop_reason == "refusal"` and
   surfaces the category instead of retrying on another model. Revisit with Phase 5
   guardrails — both concern what happens when a request is declined.
+- **Grounding leaks on the last sentence.** The system prompt forbids falling back on
+  general knowledge, and the model obeys it for every figure — then closes a numeric
+  answer with an unsourced causal claim ("reflects the continued shift toward Services,
+  as well as strong pricing power"). No tool returned that. It is the most dangerous
+  failure shape this app has, because the sentence sits beside correctly cited numbers
+  and inherits their credibility. A prompt rule did not prevent it, which is the whole
+  argument for the eval harness: this is only visible if something grades answers
+  against their tool results. First case for that harness.
 - **Kill-switch target role.** Needs the role name actually used to call AWS. A dedicated
   lab role is cleaner than targeting a reserved IAM Identity Center role.
 
 ## Verified facts (so they are not re-litigated)
+- The Anthropic use case form **can be submitted from the member account** — it does not
+  have to be done at the organization's management account, despite the console banner
+  offering both. Submitted via the "Submit use case details" button on the Model catalog
+  page; `aws bedrock get-use-case-for-model-access` then returns the stored form as
+  **doubly base64-encoded** JSON. Generation unblocked about 3 minutes later, not 15.
+- SEC `companyfacts` `fy`/`fp` describe the **filing**, not the fact's period. Derive the
+  period from `start`/`end` against the company's fiscal year end instead.
 - S3 Vectors is GA and supported as a Bedrock Knowledge Base vector store. Knowledge
   Bases carry no separate fee; the vector store is the cost.
 - S3 Vectors is vector-only, so Knowledge Base `HYBRID` search is unavailable.
