@@ -154,8 +154,25 @@ class Answer:
         return "\n\n".join(blocks)
 
 
-async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
+async def ask(
+    session: Session,
+    question: str,
+    verbose: bool = True,
+    on_event=None,
+) -> Answer:
+    """Answer one question.
+
+    `on_event(kind, payload)` is called as the loop progresses — "tool_call",
+    "tool_result", "guardrail", "answer". It exists so a UI can show the tool loop
+    while it happens instead of staring at a spinner for twenty seconds: the tool
+    calls ARE the interesting part. Nothing in the loop depends on it, and it is
+    never given anything the caller could not already see in the returned Answer.
+    """
     client = runtime()
+
+    def emit(kind: str, **payload) -> None:
+        if on_event:
+            on_event(kind, payload)
 
     def log(msg: str) -> None:
         if verbose:
@@ -165,6 +182,7 @@ async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
     # instead of a tool loop, and nothing reaches the model or the tenant's data.
     incoming = guardrails.check_input(question)
     log(f"[guardrail in: {incoming}]")
+    emit("guardrail", where="input", verdict=str(incoming), blocked=incoming.intervened)
     if incoming.intervened:
         return Answer(
             text=incoming.message or guardrails.BLOCKED_FALLBACK,
@@ -238,6 +256,13 @@ async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
                         question, answer.text, answer.evidence()
                     )
                     log(f"[guardrail out: {outgoing}]")
+                    emit(
+                        "guardrail",
+                        where="output",
+                        verdict=str(outgoing),
+                        blocked=outgoing.intervened,
+                        scores=outgoing.scores,
+                    )
                     answer.output_guard = str(outgoing)
 
                     if outgoing.intervened:
@@ -254,8 +279,16 @@ async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
                         continue
                     use = block["toolUse"]
                     log(f"[call {use['name']} {json.dumps(use['input'])}]")
+                    emit("tool_call", name=use["name"], args=use["input"])
 
                     text, failed = await run_tool(mcp, use["name"], use["input"])
+                    emit(
+                        "tool_result",
+                        name=use["name"],
+                        failed=failed,
+                        chars=len(text),
+                        preview=text[:400],
+                    )
                     calls.append(
                         ToolCall(
                             name=use["name"], args=use["input"], result=text, failed=failed

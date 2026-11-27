@@ -21,6 +21,7 @@ MCP client.
 | Databricks text-to-SQL | ✅ live — 35,569 XBRL facts across 3 companies |
 | Eval harness | ✅ 14 cases, 9 graders; full live run pending token budget |
 | Bedrock Guardrails | ✅ live — input filters block, grounding scores only |
+| Web client (React + FastAPI, SSE) | ✅ runs locally; not deployed |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes
 back with citations. A narrative question is answered from the filings, a numeric one
@@ -142,6 +143,34 @@ harness was built for.
 A check that could not run is reported as SKIP, never as a pass. Running out of the
 account's daily token budget is a skip; anything else Bedrock refuses is a failure.
 
+## The web client
+
+Two processes, both local. Nothing is deployed yet — CloudFront and S3 are the next
+step, not a prerequisite for seeing it work.
+
+```powershell
+python -m uvicorn app.api.main:app --port 8000
+```
+
+```powershell
+npm --prefix web run dev
+```
+
+It streams. A question takes several seconds and two or three tool calls, and the tool
+loop is the interesting part — so each tool call, its result size, and both guardrail
+verdicts appear as they happen, above the answer.
+
+The principal picker is the demo affordance that makes isolation visible: switch from
+`analyst-megacap` to `analyst-aapl` and the Microsoft tab disappears, because the tab
+list comes from the entitlement table rather than from the client.
+
+**One deliberate shortcut, confined to one function.** The principal arrives in an
+`X-Principal` header, where a validated Cognito JWT belongs, so anyone can claim to be
+`admin`. Everything downstream is already correct: the entitlement check runs
+server-side on every request, the client's tenant choice is re-authorized before any
+work starts, and the tenant still never reaches a tool schema. Replacing the header
+with a verified claim changes `principal_of()` and nothing else.
+
 ## Tests
 
 All offline — stub clients, no AWS calls, no spend. Safe on every push.
@@ -160,6 +189,8 @@ over `facts`.
 ```
 app/backend/      bedrock client, retrieval, warehouse, entitlements, orchestrator
 app/mcp_server/   the MCP server and its three tools
+app/api/          FastAPI: session + streaming ask
+web/              React client (Vite, TypeScript)
 scripts/          provision, teardown, ops, corpus fetch, ingest, financials load
 tests/            offline test suite
 docs/             the working plan

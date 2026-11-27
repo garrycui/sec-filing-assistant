@@ -13,3 +13,6 @@ corpus/pdf/
 .pytest_cache/
 corpus/processed/
 evals/runs/
+node_modules/
+web/dist/
+.claude/launch.json
