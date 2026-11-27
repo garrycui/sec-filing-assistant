@@ -36,6 +36,7 @@ from botocore.exceptions import ClientError
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+from app.backend import guardrails
 from app.backend.bedrock import MODEL, REGION, runtime
 from app.backend.entitlements import NotEntitled, Session
 
@@ -136,6 +137,15 @@ class Answer:
     output_tokens: int
     stopped_early: bool = False
 
+    # What the guardrail decided, as plain strings so a run file stays readable.
+    # `raw_text` holds what the model actually wrote when the guardrail replaced it:
+    # a blocked answer that vanishes without trace cannot be investigated, and
+    # investigating blocks is how the thresholds get set.
+    raw_text: str = ""
+    input_guard: str = ""
+    output_guard: str = ""
+    blocked: bool = False
+
     def evidence(self) -> str:
         """Everything the model was actually shown by its tools, as one block."""
         blocks = [
@@ -150,6 +160,21 @@ async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
     def log(msg: str) -> None:
         if verbose:
             print(msg, file=sys.stderr)
+
+    # Screen the question first. An injection caught here costs one guardrail call
+    # instead of a tool loop, and nothing reaches the model or the tenant's data.
+    incoming = guardrails.check_input(question)
+    log(f"[guardrail in: {incoming}]")
+    if incoming.intervened:
+        return Answer(
+            text=incoming.message or guardrails.BLOCKED_FALLBACK,
+            calls=[],
+            turns=0,
+            input_tokens=0,
+            output_tokens=0,
+            input_guard=str(incoming),
+            blocked=True,
+        )
 
     async with stdio_client(server_params(session)) as (read, write):
         async with ClientSession(read, write) as mcp:
@@ -192,15 +217,35 @@ async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
 
                 if stop != "tool_use":
                     if stop == "max_tokens":
-                        print("[truncated at max_tokens]", file=sys.stderr)
+                        log("[truncated at max_tokens]")
                     text = "\n".join(
                         b["text"] for b in out_message["content"] if "text" in b
                     ).strip()
-                    print(
-                        f"[{turn + 1} turn(s) · tokens in {total_in} · out {total_out}]",
-                        file=sys.stderr,
+                    log(f"[{turn + 1} turn(s) · tokens in {total_in} · out {total_out}]")
+
+                    answer = Answer(
+                        text=text or "[no text in response]",
+                        calls=calls,
+                        turns=turn + 1,
+                        input_tokens=total_in,
+                        output_tokens=total_out,
                     )
-                    return text or "[no text in response]"
+
+                    # Score the answer against what the tools actually returned.
+                    # This is the layer aimed at the failure this project found:
+                    # correct cited figures followed by an unsourced explanation.
+                    outgoing = guardrails.check_output(
+                        question, answer.text, answer.evidence()
+                    )
+                    log(f"[guardrail out: {outgoing}]")
+                    answer.output_guard = str(outgoing)
+
+                    if outgoing.intervened:
+                        answer.raw_text = answer.text
+                        answer.text = outgoing.message or guardrails.BLOCKED_FALLBACK
+                        answer.blocked = True
+
+                    return answer
 
                 # Run every requested tool, then send all results back together.
                 results = []
@@ -265,6 +310,7 @@ def main() -> int:
         return 1
 
     print(f"[{MODEL} · {REGION}]", file=sys.stderr)
+    print(f"[{guardrails.describe()}]", file=sys.stderr)
     print(asyncio.run(ask(session, question)).text)
     return 0
 

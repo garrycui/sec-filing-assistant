@@ -26,6 +26,7 @@ from botocore.exceptions import ClientError
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from app.backend.bedrock import EMBED_MODEL, REGION
+from scripts._guardrail import ensure_guardrail
 
 NAME = "aichat"
 VECTOR_DIM = 1024  # must match Titan Text Embeddings V2
@@ -323,12 +324,17 @@ def main() -> int:
     role_arn = ensure_kb_role(acct, docs_bucket, index_arn)
     kb_id = ensure_knowledge_base(acct, role_arn, vb_arn, index_arn)
     ds_id = ensure_data_source(kb_id, docs_bucket)
+    guardrail_id, guardrail_version = ensure_guardrail(
+        boto3.client("bedrock", region_name=REGION), log
+    )
 
     print("\nput these in .env:\n")
     print(f"  AWS_REGION={REGION}")
     print(f"  DOCS_BUCKET={docs_bucket}")
     print(f"  KNOWLEDGE_BASE_ID={kb_id}")
     print(f"  DATA_SOURCE_ID={ds_id}")
+    print(f"  GUARDRAIL_ID={guardrail_id}")
+    print(f"  GUARDRAIL_VERSION={guardrail_version}")
     print("\nnext:  python scripts/ingest.py --bucket " + docs_bucket)
     return 0
 

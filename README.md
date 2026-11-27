@@ -19,8 +19,8 @@ MCP client.
 | MCP server, 3 tools | ✅ |
 | Converse tool loop | ✅ live — cited answers over both data paths |
 | Databricks text-to-SQL | ✅ live — 35,569 XBRL facts across 3 companies |
-| Eval harness | ✅ 12 cases, 7 graders; first live run pending token budget |
-| Guardrails | ⬜ |
+| Eval harness | ✅ 14 cases, 9 graders; full live run pending token budget |
+| Bedrock Guardrails | ✅ live — input filters block, grounding scores only |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes
 back with citations. A narrative question is answered from the filings, a numeric one
@@ -29,6 +29,35 @@ from SQL, and a request for another company is refused.
 **Known gap:** the model grounds every figure in a tool result, then sometimes closes
 with an unsourced causal claim. A prompt rule did not stop it. That is what the eval
 harness is for, and it is the next thing to build.
+
+## Three layers, in order of how much they are worth
+
+1. **The interface.** The tenant is absent from every tool schema, and `facts` is a
+   CTE filtered by a bound parameter. Nothing below this layer can reach another
+   company's data, whatever the model is persuaded to do.
+2. **The code.** Entitlement is checked before any model call. SQL is validated as a
+   single bounded SELECT over one allowed relation.
+3. **The guardrail.** Bedrock Guardrails on the way in (prompt-attack, denied topics)
+   and on the way out (relevance blocks, grounding scores). This is the outermost and
+   least load-bearing layer — it earns its place on the problems the first two do not
+   touch, chiefly investment advice.
+
+### What the grounding check actually does
+
+Contextual grounding rewards literal overlap. Measured on this account:
+
+| answer | grounding score |
+|---|---|
+| quotes the figure verbatim | 1.00 |
+| same figure, unit reworded ($93.7B for $93,736M) | 0.22 |
+| margin derived from two supported figures | 0.02 |
+| verbatim figure + an unsourced causal sentence | 0.08 |
+
+It does no arithmetic and does not follow a unit conversion, and this app converts
+units and computes ratios on nearly every numeric answer. No threshold separates the
+0.08 case we want to catch from the 0.22 and 0.02 cases that are correct. So grounding
+is recorded, never enforced, and the real grounding verdict belongs to the eval
+harness's judge — which is told that arithmetic over supported figures is supported.
 
 ## The two design decisions that matter
 

@@ -70,6 +70,13 @@ Recorded rather than edited away — the reasoning was sound, the facts were not
   not match observed behaviour, so the real ceiling is enforced by the sandbox vendor
   and is not readable through the AWS API. Budget for it: the eval suite saves answers
   so grading never needs to re-ask.
+- **Bedrock contextual grounding is literal-overlap scoring, not entailment.** On this
+  account: verbatim figure 1.00, same figure with the unit reworded 0.22, a margin
+  derived from two supported figures 0.02, and a verbatim figure followed by an
+  unsourced causal sentence 0.08. It does no arithmetic. For an app that converts units
+  and computes ratios there is no usable blocking threshold, so the policy scores
+  grounding with `action: NONE` and blocks on RELEVANCE only.
+- Guardrail topic definitions are capped at **200 characters** on the CLASSIC tier.
 - SEC `companyfacts` `fy`/`fp` describe the **filing**, not the fact's period. Derive the
   period from `start`/`end` against the company's fiscal year end instead.
 - S3 Vectors is GA and supported as a Bedrock Knowledge Base vector store. Knowledge
