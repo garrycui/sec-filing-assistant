@@ -65,6 +65,11 @@ Recorded rather than edited away — the reasoning was sound, the facts were not
   offering both. Submitted via the "Submit use case details" button on the Model catalog
   page; `aws bedrock get-use-case-for-model-access` then returns the stored form as
   **doubly base64-encoded** JSON. Generation unblocked about 3 minutes later, not 15.
+- The sandbox enforces a **daily Bedrock token ceiling** ("Too many tokens per day").
+  Service Quotas reports `0.0` for every per-day token quota in us-east-2, which does
+  not match observed behaviour, so the real ceiling is enforced by the sandbox vendor
+  and is not readable through the AWS API. Budget for it: the eval suite saves answers
+  so grading never needs to re-ask.
 - SEC `companyfacts` `fy`/`fp` describe the **filing**, not the fact's period. Derive the
   period from `start`/`end` against the company's fiscal year end instead.
 - S3 Vectors is GA and supported as a Bedrock Knowledge Base vector store. Knowledge

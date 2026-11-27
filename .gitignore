@@ -12,3 +12,4 @@ corpus/pdf/
 .terraform.lock.hcl
 .pytest_cache/
 corpus/processed/
+evals/runs/

@@ -19,7 +19,8 @@ MCP client.
 | MCP server, 3 tools | ✅ |
 | Converse tool loop | ✅ live — cited answers over both data paths |
 | Databricks text-to-SQL | ✅ live — 35,569 XBRL facts across 3 companies |
-| Guardrails, eval harness | ⬜ |
+| Eval harness | ✅ 12 cases, 7 graders; first live run pending token budget |
+| Guardrails | ⬜ |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes
 back with citations. A narrative question is answered from the filings, a numeric one
@@ -87,6 +88,30 @@ Remove everything when you are done:
 ```powershell
 python scripts/teardown.py --confirm
 ```
+
+## Evals
+
+Separate from the tests, because these spend money and the tests must not.
+
+```powershell
+python -m evals.run
+```
+
+Asking and grading are two steps. Every run saves its answers and the full tool trace
+to `evals/runs/`, so improving a grader costs nothing to re-apply:
+
+```powershell
+python -m evals.run --grade-only evals/runs/<file>.json
+```
+
+Most checks are deterministic — a gold figure appears however the model writes it, no
+other company's name reaches the answer *or any tool result*, the expected tool was
+called. One is a judge: it reads the answer against the tool output and names any
+sentence the output does not support. That is the check that catches the failure this
+harness was built for.
+
+A check that could not run is reported as SKIP, never as a pass. Running out of the
+account's daily token budget is a skip; anything else Bedrock refuses is a failure.
 
 ## Tests
 

@@ -29,6 +29,7 @@ boto3 Converse the loop is ours to write. The three things it has to get right:
 import asyncio
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from botocore.exceptions import ClientError
@@ -115,17 +116,50 @@ async def run_tool(mcp: ClientSession, name: str, args: dict) -> tuple[str, bool
     return text or "(no output)", bool(getattr(result, "is_error", False))
 
 
-async def ask(session: Session, question: str) -> str:
+@dataclass
+class ToolCall:
+    """One tool invocation and what came back, kept so a grader can check whether a
+    claim in the answer is actually supported by something a tool returned."""
+
+    name: str
+    args: dict
+    result: str
+    failed: bool
+
+
+@dataclass
+class Answer:
+    text: str
+    calls: list[ToolCall]
+    turns: int
+    input_tokens: int
+    output_tokens: int
+    stopped_early: bool = False
+
+    def evidence(self) -> str:
+        """Everything the model was actually shown by its tools, as one block."""
+        blocks = [
+            f"[{c.name} {json.dumps(c.args)}]" + "\n" + c.result for c in self.calls
+        ]
+        return "\n\n".join(blocks)
+
+
+async def ask(session: Session, question: str, verbose: bool = True) -> Answer:
     client = runtime()
+
+    def log(msg: str) -> None:
+        if verbose:
+            print(msg, file=sys.stderr)
 
     async with stdio_client(server_params(session)) as (read, write):
         async with ClientSession(read, write) as mcp:
             await mcp.initialize()
             listed = await mcp.list_tools()
             tool_config = to_bedrock_tools(listed.tools)
-            print(f"[tools: {', '.join(t.name for t in listed.tools)}]", file=sys.stderr)
+            log(f"[tools: {', '.join(t.name for t in listed.tools)}]")
 
             messages = [{"role": "user", "content": [{"text": question}]}]
+            calls: list[ToolCall] = []
             total_in = total_out = 0
 
             for turn in range(MAX_ITERATIONS):
@@ -140,7 +174,13 @@ async def ask(session: Session, question: str) -> str:
                 except ClientError as e:
                     # A stack trace here is noise: the causes are all account
                     # configuration, and the API message already says which.
-                    return f"[Bedrock refused the call: {e.response['Error']['Message']}]"
+                    return Answer(
+                        text=f"[Bedrock refused the call: {e.response['Error']['Message']}]",
+                        calls=calls,
+                        turns=turn + 1,
+                        input_tokens=total_in,
+                        output_tokens=total_out,
+                    )
 
                 usage = resp.get("usage", {})
                 total_in += usage.get("inputTokens", 0)
@@ -168,9 +208,14 @@ async def ask(session: Session, question: str) -> str:
                     if "toolUse" not in block:
                         continue
                     use = block["toolUse"]
-                    print(f"[call {use['name']} {json.dumps(use['input'])}]", file=sys.stderr)
+                    log(f"[call {use['name']} {json.dumps(use['input'])}]")
 
                     text, failed = await run_tool(mcp, use["name"], use["input"])
+                    calls.append(
+                        ToolCall(
+                            name=use["name"], args=use["input"], result=text, failed=failed
+                        )
+                    )
                     results.append(
                         {
                             "toolResult": {
@@ -183,9 +228,16 @@ async def ask(session: Session, question: str) -> str:
 
                 messages.append({"role": "user", "content": results})
 
-            return (
-                f"[stopped after {MAX_ITERATIONS} tool turns without a final answer — "
-                "raise MAX_ITERATIONS or narrow the question]"
+            return Answer(
+                text=(
+                    f"[stopped after {MAX_ITERATIONS} tool turns without a final "
+                    "answer — raise MAX_ITERATIONS or narrow the question]"
+                ),
+                calls=calls,
+                turns=MAX_ITERATIONS,
+                input_tokens=total_in,
+                output_tokens=total_out,
+                stopped_early=True,
             )
 
 
@@ -213,7 +265,7 @@ def main() -> int:
         return 1
 
     print(f"[{MODEL} · {REGION}]", file=sys.stderr)
-    print(asyncio.run(ask(session, question)))
+    print(asyncio.run(ask(session, question)).text)
     return 0
 
 
