@@ -89,6 +89,41 @@ The practical conclusion: use Guidelines as the working gate, Automated Reasonin
 where a proof is worth the policy work, and contextual grounding as a cheap signal
 only. They disagree in informative ways, which is why all three are kept.
 
+## Who grades the grader — measured, 14 hand-labelled answers
+
+Same evidence, same question, fourteen answers labelled by hand against an objective
+rule (6 good, 8 bad). The metric that matters is **false passes**: the judge said
+fine, the label says wrong. A judge that flags a good answer costs a human a minute.
+A judge that passes a bad one converts an unknown risk into a false assurance.
+
+| mechanism | false passes | false flags | kappa |
+|---|---|---|---|
+| contextual grounding @0.75 | **3** | 3 | +0.13 |
+| automated reasoning | 0 | 0 | — (no verdict on any of the 14) |
+| MLflow Guidelines (Databricks) | **0** | 0 | +1.00 |
+
+The three answers contextual grounding passed:
+
+    wrong-figure         a digit changed, 93,736 -> 83,736     scored 0.87
+    wrong-period-label   fiscal 2024 called calendar 2024      scored 0.99
+    wrong-direction      "rose" for a fall, both figures right scored 0.77
+
+It is worse than "cannot do arithmetic". It **approves a fabricated figure at 0.87**
+when the sentence shape matches the source, and flags correct arithmetic at 0.05.
+Kappa +0.13 is barely distinguishable from chance. It must never be a gate.
+
+Automated Reasoning returned `translationAmbiguous` or `noTranslations` on all
+fourteen. Against a tabular SQL evidence block its policy vocabulary matches nothing,
+where against prose it had cleanly caught a false fiscal-year premise. The capability
+is real and the policy is too narrow; refinement is the fix, and until then it decides
+nothing and is counted as deciding nothing.
+
+**The caveat, which the tool prints on every run:** the gold labels and the Guidelines
+rules were written by the same person. A judge scoring 100% has shown it can apply
+rules that were stated clearly — not that it generalises, or survives answers written
+to slip past it. Fourteen author-labelled items catch a judge that waves bad answers
+through. They are not evidence of much beyond that.
+
 ## Verified facts (so they are not re-litigated)
 - The Anthropic use case form **can be submitted from the member account** — it does not
   have to be done at the organization's management account, despite the console banner

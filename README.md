@@ -24,7 +24,9 @@ MCP client.
 | Automated Reasoning | ✅ 33 compiled rules; proves violations and names them |
 | Strands Evals (trajectory) | ✅ tool selection, tool parameters, decision rubric |
 | MLflow judges (Databricks) | ✅ second opinion, different model and budget |
-| CI | ✅ 113 offline tests on every push |
+| Conversation memory | ✅ AgentCore, tenant bound into the actor id |
+| Judge alignment | ✅ 14 hand-labelled answers; grounding fails, Guidelines holds |
+| CI | ✅ 135 offline tests on every push |
 | Web client (React + FastAPI, SSE) | ✅ deployed — CloudFront + Lambda, streaming |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes
