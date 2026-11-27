@@ -64,6 +64,54 @@ def main() -> int:
             else:
                 print(f"  FAILED         {label}: {code}")
 
+    # --- the deployed stack, newest layer first -------------------------------
+    #
+    # CloudFront is slow to delete: a distribution must be disabled, then fully
+    # propagated, then removed, which takes 15 minutes or so. This script disables
+    # it and says what is left rather than blocking on it, because a teardown that
+    # hangs for a quarter of an hour gets interrupted, and an interrupted teardown
+    # is how orphaned resources bill you for months.
+    cf = boto3.client("cloudfront")
+    lam = boto3.client("lambda", region_name=REGION)
+    sm = boto3.client("secretsmanager", region_name=REGION)
+
+    for item in cf.list_distributions().get("DistributionList", {}).get("Items", []):
+        if item.get("Comment") != "SEC filing assistant":
+            continue
+        if dry:
+            print(f"  would disable  cloudfront {item['Id']} (delete it by hand once disabled)")
+            break
+        current = cf.get_distribution_config(Id=item["Id"])
+        if current["DistributionConfig"]["Enabled"]:
+            config = dict(current["DistributionConfig"])
+            config["Enabled"] = False
+            cf.update_distribution(
+                Id=item["Id"], IfMatch=current["ETag"], DistributionConfig=config
+            )
+            print(f"  disabled       cloudfront {item['Id']}")
+            print("                 wait for Deployed, then: "
+                  f"aws cloudfront delete-distribution --id {item['Id']} --if-match <etag>")
+        else:
+            etag = current["ETag"]
+            do(f"cloudfront {item['Id']}",
+               lambda i=item["Id"], e=etag: cf.delete_distribution(Id=i, IfMatch=e))
+        break
+
+    do(f"lambda {NAME}-api", lambda: lam.delete_function(FunctionName=f"{NAME}-api"))
+    do(f"role {NAME}-api-role", lambda: (
+        iam.delete_role_policy(RoleName=f"{NAME}-api-role", PolicyName="runtime"),
+        iam.delete_role(RoleName=f"{NAME}-api-role"),
+    ))
+    # Scheduled rather than immediate: Secrets Manager has no instant delete without
+    # force, and a 7-day window is the right default for something holding a token.
+    do(f"secret {NAME}/databricks", lambda: sm.delete_secret(
+        SecretId=f"{NAME}/databricks", RecoveryWindowInDays=7))
+
+    for extra in (f"{NAME}-web-{acct}", f"{NAME}-artifacts-{acct}"):
+        do(f"bucket {extra}", lambda b=extra: (
+            s3.Bucket(b).objects.all().delete(), s3.Bucket(b).delete()))
+
+    # --- the retrieval stack --------------------------------------------------
     # Knowledge Base first — it holds references to the index and the bucket.
     for kb in agent.list_knowledge_bases().get("knowledgeBaseSummaries", []):
         if kb["name"] != f"{NAME}-filings":

@@ -21,7 +21,7 @@ MCP client.
 | Databricks text-to-SQL | ✅ live — 35,569 XBRL facts across 3 companies |
 | Eval harness | ✅ 14 cases, 9 graders; full live run pending token budget |
 | Bedrock Guardrails | ✅ live — input filters block, grounding scores only |
-| Web client (React + FastAPI, SSE) | ✅ runs locally; not deployed |
+| Web client (React + FastAPI, SSE) | ✅ deployed — CloudFront + Lambda, streaming |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes
 back with citations. A narrative question is answered from the filings, a numeric one
@@ -143,10 +143,44 @@ harness was built for.
 A check that could not run is reported as SKIP, never as a pass. Running out of the
 account's daily token budget is a skip; anything else Bedrock refuses is a failure.
 
-## The web client
+## Deployed
 
-Two processes, both local. Nothing is deployed yet — CloudFront and S3 are the next
-step, not a prerequisite for seeing it work.
+    viewer ──> CloudFront ──┬── /api/*  ──> Lambda function URL  (OAC-signed)
+                            └── /*      ──> S3 private bucket    (OAC-signed)
+
+```powershell
+python scripts/_bundle.py
+```
+
+```powershell
+python scripts/deploy.py
+```
+
+One distribution, two origins, one domain — so no CORS in production, and neither
+origin answers anything that did not come through CloudFront (both return 403 when
+called directly).
+
+Three things this cost finding out, all of them in the code as comments:
+
+- **The SPA fallback swallows API errors.** Custom error responses are
+  distribution-wide, not per-behaviour, so mapping 403 to `/index.html` turns an
+  entitlement refusal into a working HTML page with a 200. The fallback is 404-only,
+  and the bucket policy grants `s3:ListBucket` so S3 answers 404 rather than 403 for
+  a missing key.
+- **OAC does not hash a POST body.** CloudFront signs the request with whatever
+  `x-amz-content-sha256` the viewer sent, so the browser computes its own body hash.
+  Without it the function URL rejects every POST — and GET keeps working, so the
+  deployment looks healthy until the first question.
+- **Python Lambda cannot stream.** The Lambda Web Adapter runs the app as a real web
+  server with the function URL in `RESPONSE_STREAM` mode. A conventional ASGI adapter
+  would buffer the whole SSE stream and deliver it once the answer was already
+  finished.
+
+Remove it all with `python scripts/teardown.py --confirm` (dry run by default).
+
+## Running it locally
+
+Two processes.
 
 ```powershell
 python -m uvicorn app.api.main:app --port 8000

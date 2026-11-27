@@ -51,6 +51,24 @@ export async function getSession(principal: string): Promise<SessionInfo> {
   return res.json();
 }
 
+/**
+ * CloudFront's origin access control signs each request it forwards to the Lambda
+ * function URL, but for POST it does not hash the body — it signs with whatever
+ * `x-amz-content-sha256` the viewer supplied. Omit the header and the function URL
+ * rejects the request with "the request signature we calculated does not match",
+ * before any of our code runs. GET is unaffected, which is why a deployment can
+ * look healthy right up until the first question is asked.
+ *
+ * So the browser hashes its own body. Harmless when running against a local API,
+ * which ignores the header.
+ */
+async function bodyHash(body: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export async function ask(
   principal: string,
   tenant: string,
@@ -58,10 +76,16 @@ export async function ask(
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
+  const body = JSON.stringify({ tenant, question });
+
   const res = await fetch(`${BASE}/api/ask`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Principal": principal },
-    body: JSON.stringify({ tenant, question }),
+    headers: {
+      "Content-Type": "application/json",
+      "X-Principal": principal,
+      "x-amz-content-sha256": await bodyHash(body),
+    },
+    body,
     signal,
   });
 

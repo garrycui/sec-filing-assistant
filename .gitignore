@@ -16,3 +16,4 @@ evals/runs/
 node_modules/
 web/dist/
 .claude/launch.json
+build/

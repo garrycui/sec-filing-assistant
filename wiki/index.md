@@ -77,6 +77,24 @@ Recorded rather than edited away — the reasoning was sound, the facts were not
   and computes ratios there is no usable blocking threshold, so the policy scores
   grounding with `action: NONE` and blocks on RELEVANCE only.
 - Guardrail topic definitions are capped at **200 characters** on the CLASSIC tier.
+- **CloudFront OAC does not sign a POST body.** It signs with whatever
+  `x-amz-content-sha256` the viewer supplied, so a browser POST to an OAC-protected
+  Lambda function URL must compute the body's SHA-256 itself. GET is unaffected, which
+  makes this look like a working deployment until the first POST.
+- A Lambda function URL behind OAC needs **both** `lambda:InvokeFunctionUrl` and
+  `lambda:InvokeFunction` granted to `cloudfront.amazonaws.com`, and
+  `FunctionUrlAuthType` may only be passed on the first of the two statements.
+- CloudFront **CustomErrorResponses are distribution-wide**, not per-behaviour: an SPA
+  403 fallback rewrites API 403s into a 200 HTML page.
+- `UpdateDistribution` requires the entire config back, including fields CloudFront
+  filled in itself. Overlay onto `get_distribution_config` rather than sending a
+  hand-written config.
+- **Python Lambda has no native response streaming.** Use the Lambda Web Adapter layer
+  (`arn:aws:lambda:<region>:753240598075:layer:LambdaAdapterLayerX86:25`) with
+  `AWS_LAMBDA_EXEC_WRAPPER=/opt/bootstrap` and `AWS_LWA_INVOKE_MODE=response_stream`.
+- `pip install --platform manylinux...` still evaluates environment markers against the
+  **host**, so on Windows an `mcp` install demands `pywin32` and fails. Resolve on the
+  host, then download each package separately with `--no-deps`.
 - SEC `companyfacts` `fy`/`fp` describe the **filing**, not the fact's period. Derive the
   period from `start`/`end` against the company's fiscal year end instead.
 - S3 Vectors is GA and supported as a Bedrock Knowledge Base vector store. Knowledge
