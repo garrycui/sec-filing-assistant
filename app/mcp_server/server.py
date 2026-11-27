@@ -145,7 +145,12 @@ def get_company() -> str:
         "  unit (string, e.g. 'USD'), start_date (date), end_date (date),\n"
         "  form (string, e.g. '10-K')\n\n"
         "Example: SELECT fiscal_year, value FROM facts "
-        "WHERE tag = 'Revenues' AND fiscal_period = 'FY' ORDER BY fiscal_year"
+        "WHERE tag = 'Revenues' AND fiscal_period = 'FY' ORDER BY fiscal_year\n\n"
+        "Companies change which XBRL concept they tag a figure with from year to "
+        "year, so an exact tag match can show gaps that are not gaps in the "
+        "business. When a series looks incomplete, widen it — "
+        "`tag LIKE '%Revenue%'` — and read the label and end_date to see which "
+        "concept was used in which year."
     ),
 )
 def query_financials(sql: str) -> str:

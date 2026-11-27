@@ -55,15 +55,31 @@ def test_tool_call_round_trips():
 
 
 def test_query_financials_takes_sql_and_declines_without_a_warehouse():
+    """With no warehouse, the tool must decline — not fall back on narrative text.
+
+    The child calls load_dotenv(), which does not override variables already present
+    in its environment, so blanking them here wins. Explicit, because otherwise this
+    test passes or fails depending on whether whoever runs it has filled in .env.
+    """
+
     async def call(mcp):
         return (
             await mcp.call_tool("query_financials", {"sql": "SELECT 1 FROM facts"})
         ).content[0].text
 
-    out = run("analyst-aapl", "AAPL", call)
+    params = server_params(Session(principal="analyst-aapl", tenant_id="AAPL"))
+    params.env.update(
+        {"DATABRICKS_HOST": "", "DATABRICKS_TOKEN": "", "DATABRICKS_HTTP_PATH": ""}
+    )
 
-    # No DATABRICKS_* in the child's environment, so it must say so rather than
-    # inventing a figure.
+    async def drive():
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as mcp:
+                await mcp.initialize()
+                return await call(mcp)
+
+    out = asyncio.run(drive())
+
     assert "not configured" in out and "Do not estimate" in out
 
 

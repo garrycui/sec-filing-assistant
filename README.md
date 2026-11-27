@@ -64,6 +64,13 @@ python scripts/ingest.py --bucket $env:DOCS_BUCKET
 python scripts/ops.py sync
 ```
 
+Load the numeric half — XBRL facts into a Delta table (`--dry-run` first to see what
+it would write, without touching the warehouse):
+
+```powershell
+python scripts/load_financials.py
+```
+
 Ask it something:
 
 ```powershell
@@ -94,7 +101,7 @@ over `facts`.
 ```
 app/backend/      bedrock client, retrieval, warehouse, entitlements, orchestrator
 app/mcp_server/   the MCP server and its three tools
-scripts/          provision, teardown, ops, corpus fetch, ingest
+scripts/          provision, teardown, ops, corpus fetch, ingest, financials load
 tests/            offline test suite
 docs/             the working plan
 wiki/             decisions, with the reasoning and what reversed

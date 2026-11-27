@@ -18,6 +18,9 @@ python-dotenv>=1.0.1
 requests>=2.32.0
 beautifulsoup4>=4.12.3
 
+# structured half: Databricks SQL warehouse (app/backend/warehouse.py)
+databricks-sql-connector>=4.0.0
+
 # tests
 pytest>=8.3.0
 
