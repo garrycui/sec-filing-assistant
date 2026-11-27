@@ -142,6 +142,10 @@ through. They are not evidence of much beyond that.
   and computes ratios there is no usable blocking threshold, so the policy scores
   grounding with `action: NONE` and blocks on RELEVANCE only.
 - Guardrail topic definitions are capped at **200 characters** on the CLASSIC tier.
+- A guardrail carrying an Automated Reasoning policy needs
+  **`bedrock:InvokeAutomatedReasoningPolicy`** on the policy resource, separately from
+  `bedrock:ApplyGuardrail`. Invisible in local development, where the developer has
+  admin; in Lambda every guarded call fails with AccessDenied.
 - Attaching an **Automated Reasoning policy requires a cross-region guardrail profile**:
   `crossRegionConfig={"guardrailProfileIdentifier": "us.guardrail.v1:0"}`.
 - An Automated Reasoning **build does not update the policy**. The compiled rules land

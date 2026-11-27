@@ -146,7 +146,15 @@ def ensure_role(iam, account: str, secret_arn: str) -> str:
             {
                 "Sid": "RetrieveAndGuard",
                 "Effect": "Allow",
-                "Action": ["bedrock:Retrieve", "bedrock:ApplyGuardrail"],
+                # InvokeAutomatedReasoningPolicy is separate from ApplyGuardrail
+                # and is checked against the policy resource. Without it a guardrail
+                # that carries an Automated Reasoning policy fails every call —
+                # invisible locally, where the developer has admin.
+                "Action": [
+                    "bedrock:Retrieve",
+                    "bedrock:ApplyGuardrail",
+                    "bedrock:InvokeAutomatedReasoningPolicy",
+                ],
                 "Resource": "*",
             },
             {
