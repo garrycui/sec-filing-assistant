@@ -132,6 +132,14 @@ def score_retrieval(case, result: dict) -> list[tuple[str, str, str]]:
     context have answered the question" is meaningless without knowing what the
     answer is. A case without them gets groundedness only, and says so.
     """
+    # Decide there is work to do before touching a backend. The first version
+    # configured MLflow first, which made an answer-with-no-retrieval require
+    # Databricks credentials to skip — and turned an offline test into one that
+    # only passed on a machine that happened to be logged in. CI caught it.
+    retrieved = [c for c in result.get("calls", []) if c["name"] == "retrieve_filings"]
+    if not retrieved:
+        return [("retrieval", "skipped", "this answer used no retrieval")]
+
     import mlflow
     from mlflow.genai.scorers import RetrievalGroundedness, RetrievalSufficiency
 
@@ -139,10 +147,6 @@ def score_retrieval(case, result: dict) -> list[tuple[str, str, str]]:
 
     mlflow.set_tracking_uri("databricks")
     mlflow.set_experiment(EXPERIMENT)
-
-    retrieved = [c for c in result.get("calls", []) if c["name"] == "retrieve_filings"]
-    if not retrieved:
-        return [("retrieval", "skipped", "this answer used no retrieval")]
 
     @mlflow.trace(name=case.id, span_type="AGENT")
     def replay():
