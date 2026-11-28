@@ -58,7 +58,9 @@ HOST = os.environ.get("DATABRICKS_HOST", "").replace("https://", "").rstrip("/")
 # securables reached through SELECT, and inference needs no data privilege.
 TOKEN = os.environ.get("DATABRICKS_TOKEN", "")
 
-ENDPOINT = os.environ.get("DATABRICKS_LLM_ENDPOINT", "databricks-llama-4-maverick")
+# An empty value counts as unset: the deploy script passes "" for a variable it
+# has nothing for, and an empty endpoint name would 404 rather than fall back.
+ENDPOINT = os.environ.get("DATABRICKS_LLM_ENDPOINT") or "databricks-llama-4-maverick"
 
 TIMEOUT_SECONDS = 180
 

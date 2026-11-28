@@ -34,7 +34,7 @@ EMBED_MODEL = os.environ.get("BEDROCK_EMBED_MODEL_ID", "amazon.titan-embed-text-
 LLM_BACKEND = os.environ.get("LLM_BACKEND", "bedrock")
 
 CHAT_MODEL = (
-    os.environ.get("DATABRICKS_LLM_ENDPOINT", "databricks-llama-4-maverick")
+    os.environ.get("DATABRICKS_LLM_ENDPOINT") or "databricks-llama-4-maverick"
     if LLM_BACKEND == "databricks"
     else MODEL
 )

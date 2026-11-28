@@ -238,6 +238,11 @@ def deploy_api(boto, account: str, env: dict[str, str]) -> str:
         "PORT": "8000",
         "PYTHONPATH": "/var/task",
         "BEDROCK_MODEL_ID": MODEL,
+        # Which service answers the question. Retrieval and guardrails stay on
+        # Bedrock either way: this account's Converse quotas are applied at 0, but
+        # Retrieve and ApplyGuardrail are not, so only generation has to move.
+        "LLM_BACKEND": env.get("LLM_BACKEND", "bedrock"),
+        "DATABRICKS_LLM_ENDPOINT": env.get("DATABRICKS_LLM_ENDPOINT", ""),
         "KNOWLEDGE_BASE_ID": env.get("KNOWLEDGE_BASE_ID", ""),
         "GUARDRAIL_ID": env.get("GUARDRAIL_ID", ""),
         "GUARDRAIL_VERSION": env.get("GUARDRAIL_VERSION", ""),
