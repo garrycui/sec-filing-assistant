@@ -602,6 +602,28 @@ def deploy_web(boto, account: str, dist_id: str, bucket: str) -> None:
 # ---------------------------------------------------------------------- main
 
 
+def whoami(session) -> str:
+    """The account id, or one line about why we have no credentials.
+
+    This account signs in through `aws login`, which hands back an assumed-role
+    session rather than a long-lived key. The session lapses after a day or two and
+    then every boto3 call raises on credential refresh — thirty lines of botocore
+    traceback whose actual message is the last line. Checking STS first turns that
+    into one sentence, before any resource has been touched.
+    """
+    try:
+        return session.client("sts").get_caller_identity()["Account"]
+    except Exception as e:
+        kind = type(e).__name__
+        if kind in ("LoginRefreshRequired", "UnauthorizedSSOTokenError", "TokenRetrievalError"):
+            raise SystemExit(
+                "\nAWS session has expired. Run `aws login`, then try again.\n"
+            )
+        if kind in ("NoCredentialsError", "ProfileNotFound", "CredentialRetrievalError"):
+            raise SystemExit(f"\nNo usable AWS credentials ({kind}). Run `aws login`.\n")
+        raise
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--api", action="store_true", help="deploy the Lambda only")
@@ -610,7 +632,7 @@ def main() -> int:
     both = not (args.api or args.web)
 
     session = boto3.Session()
-    account = session.client("sts").get_caller_identity()["Account"]
+    account = whoami(session)
     env = env_file()
 
     print(f"\ndeploying to {REGION}, account {account}\n")
