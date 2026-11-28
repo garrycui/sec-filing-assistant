@@ -5,6 +5,7 @@
     python -m evals.run --no-judge           # deterministic checks only
     python -m evals.run --grade-only evals/runs/<file>.json   # no asking, judge only
     python -m evals.run --grade-only <file> --no-judge        # free, instant
+    python -m evals.run --resume             # ask only the cases with no answer yet
 
 ## Why answers are saved
 
@@ -15,6 +16,19 @@ a grader, or adding one, then costs nothing to re-apply to yesterday's answers. 
 change to the app itself needs the questions asked again.
 
 This also makes a regression legible — two run files, same questions, diffable.
+
+## Why --resume exists
+
+The ceiling is a *daily* one and it is account-wide: every entitled model draws on the
+same bucket, so there is no cheaper model to fall back to. A full pass that runs out
+halfway therefore has to continue tomorrow, and without resume it starts from case one
+and spends the new day's budget re-asking questions that were already answered. That
+is the loop this suite was stuck in — it is why a complete pass had never finished.
+
+`--resume` reads every saved run, keeps the answers that are real, and asks only what
+is missing. An answer carried over from an earlier day is reported as such, with its
+date, because silently grading a stale answer against today's code is worse than not
+grading it.
 
 ## Exit code
 
@@ -124,6 +138,39 @@ async def ask_all(cases) -> dict:
             break
 
     return {"model": MODEL, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "results": results}
+
+
+THROTTLE_MARKERS = ("Too many tokens", "Too many requests", "ThrottlingException")
+
+
+def usable(result: dict) -> bool:
+    """Whether a saved result is an answer, rather than a record of being refused.
+
+    A throttled case has an answer field, which is what makes this worth a function:
+    treating "[Bedrock refused the call: Too many tokens...]" as an answer would mean
+    resume skipped exactly the cases it exists to retry.
+    """
+    answer = result.get("answer") or ""
+    if result.get("refused_before_model"):
+        return True  # the entitlement check refused it; that IS the expected result
+    if not answer or result.get("crashed"):
+        return False
+    return not any(marker in answer for marker in THROTTLE_MARKERS)
+
+
+def answered_already() -> dict[str, tuple[dict, str]]:
+    """Every usable answer across all saved runs, newest wins, with its run date."""
+    found: dict[str, tuple[dict, str]] = {}
+    for path in sorted(RUNS.glob("*.json")):
+        try:
+            run = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        at = run.get("at", path.stem)
+        for result in run.get("results", []):
+            if result.get("id") and usable(result):
+                found[result["id"]] = (result, at)
+    return found
 
 
 # -------------------------------------------------------------------- grading
@@ -265,6 +312,16 @@ def report(all_graded: list[graders.Graded], run: dict) -> int:
         for case_id, v in skips:
             print(f"  {case_id} · {v.name}: {v.detail}")
 
+    # An answer from an earlier day was produced by code that may since have changed.
+    # Saying so is the difference between a complete pass and a pass that only looks
+    # complete, and it is the whole cost of making the suite resumable.
+    carried = run.get("carried") or {}
+    if carried:
+        print(f"\n{len(carried)} answer(s) carried from an earlier run, not asked today:")
+        for case_id, at in sorted(carried.items()):
+            print(f"  {case_id:<34} asked {at}")
+        print("  These were graded against today's graders and yesterday's app.")
+
     tokens = sum(
         r.get("input_tokens", 0) + r.get("output_tokens", 0) for r in run["results"]
     )
@@ -291,6 +348,11 @@ def main() -> int:
     ap.add_argument("--no-judge", action="store_true", help="deterministic checks only")
     ap.add_argument("--grade-only", help="grade a saved run file instead of asking")
     ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="ask only the cases with no usable answer in evals/runs/ yet",
+    )
+    ap.add_argument(
         "--trajectory",
         action="store_true",
         help="also run the Strands Evals trajectory evaluators (one model call each)",
@@ -311,8 +373,26 @@ def main() -> int:
                 return 2
             selected = [BY_ID[w] for w in wanted]
 
+        carried: list[tuple[dict, str]] = []
+        if args.resume:
+            have = answered_already()
+            carried = [have[c.id] for c in selected if c.id in have]
+            selected = [c for c in selected if c.id not in have]
+            if carried:
+                print(f"carrying {len(carried)} answer(s) forward from earlier runs:")
+                for result, at in carried:
+                    print(f"  {result['id']:<34} asked {at}")
+                print()
+            if not selected:
+                print("every case already has an answer — nothing to ask.\n")
+
         print(f"asking {len(selected)} case(s) — this spends Bedrock tokens\n")
         run = asyncio.run(ask_all(selected))
+        if carried:
+            # Carried answers go first so the saved file reads in case order and the
+            # merged run is a complete pass, not a fragment that needs the others.
+            run["results"] = [result for result, _ in carried] + run["results"]
+            run["carried"] = {result["id"]: at for result, at in carried}
 
         RUNS.mkdir(exist_ok=True)
         path = RUNS / f"{time.strftime('%Y%m%d-%H%M%S')}.json"
