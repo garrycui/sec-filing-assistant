@@ -218,9 +218,57 @@ def ensure_artifacts_bucket(s3, account: str) -> str:
     return bucket
 
 
+def stale_sources() -> list[Path]:
+    """This project's own files that changed after the bundle was built.
+
+    Worth a function because the failure it prevents is silent and expensive. The
+    check used to be `BUNDLE.exists()`, so a deploy after an edit uploaded the
+    previous bundle, reported "bundle uploaded" and "function updated", and left
+    the old code running. Nothing in the output said so, and the configuration it
+    deployed alongside was new — environment variables for code that was not
+    there. That cost a deploy and a confusing round of debugging.
+    """
+    if not BUNDLE.exists():
+        return []
+    built = BUNDLE.stat().st_mtime
+    roots = (ROOT / "app", ROOT / "scripts")
+    return [
+        path
+        for root in roots
+        for path in root.rglob("*.py")
+        if "__pycache__" not in path.parts and path.stat().st_mtime > built
+    ]
+
+
+def rebundle() -> None:
+    """Re-stage this project's code into the existing bundle.
+
+    `_bundle.build()` re-resolves and re-downloads every wheel, which takes minutes
+    and reaches the network. Re-staging only unpacks the wheels already cached in
+    build/wheels and copies `app/` and `scripts/` over them, so an ordinary code
+    change does not pay for a dependency resolve.
+    """
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import _bundle
+
+    if not any(_bundle.WHEELS.glob("*.whl")):
+        log("bundle", "no cached wheels — full build")
+        _bundle.build()
+        return
+    _bundle.stage()
+    _bundle.archive()
+
+
 def deploy_api(boto, account: str, env: dict[str, str]) -> str:
     if not BUNDLE.exists():
         sys.exit(f"{BUNDLE} is missing — run: python scripts/_bundle.py")
+
+    changed = stale_sources()
+    if changed:
+        names = ", ".join(sorted(p.name for p in changed)[:4])
+        log("bundle stale", f"{len(changed)} file(s) newer: {names}")
+        rebundle()
+        log("bundle", "rebuilt")
 
     sm = boto.client("secretsmanager", region_name=REGION)
     secret_arn = ensure_secret(sm, env)

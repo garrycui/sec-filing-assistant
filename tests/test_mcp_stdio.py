@@ -95,6 +95,55 @@ def test_tenant_reaches_the_child_only_through_the_environment():
 
     assert params.env["AICHAT_TENANT_ID"] == "MSFT"
     assert params.env["AICHAT_PRINCIPAL"] == "analyst-megacap"
-    # The child gets AWS config and the KB id, and nothing else from the parent.
-    leaked = [k for k in params.env if not k.startswith(("AWS_", "KNOWLEDGE_BASE_", "AICHAT_", "PYTHONPATH"))]
+    # The child gets AWS config, the KB id and the warehouse credential, and nothing
+    # else from the parent. Kept as an explicit list rather than a prefix test: the
+    # point of this assertion is that adding a variable to the passthrough has to be
+    # a decision someone makes here too.
+    allowed = {
+        "DATABRICKS_HOST",
+        "DATABRICKS_TOKEN",
+        "DATABRICKS_HTTP_PATH",
+        "DATABRICKS_CATALOG",
+        "DATABRICKS_SCHEMA",
+    }
+    leaked = [
+        k
+        for k in params.env
+        if k not in allowed
+        and not k.startswith(("AWS_", "KNOWLEDGE_BASE_", "AICHAT_", "PYTHONPATH"))
+    ]
     assert leaked == []
+
+
+def test_the_child_is_handed_the_warehouse_credential(monkeypatch):
+    """The deployed app answered "the warehouse is not configured" for every question.
+
+    `server_params` filtered the environment down to AWS_* and KNOWLEDGE_BASE_*, and
+    the tool process got its Databricks credentials from `.env` instead — invisible
+    on a developer machine, fatal in Lambda, where the secret is fetched into the
+    parent's environment and there is no `.env` to fall back on.
+    """
+    monkeypatch.setenv("DATABRICKS_HOST", "example.cloud.databricks.com")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "read-only-token")
+    monkeypatch.setenv("DATABRICKS_HTTP_PATH", "/sql/1.0/warehouses/abc")
+
+    env = server_params(Session(principal="analyst-aapl", tenant_id="AAPL")).env
+
+    assert env["DATABRICKS_HOST"] == "example.cloud.databricks.com"
+    assert env["DATABRICKS_TOKEN"] == "read-only-token"
+    assert env["DATABRICKS_HTTP_PATH"] == "/sql/1.0/warehouses/abc"
+
+
+def test_the_child_is_never_handed_the_write_credential(monkeypatch):
+    """The tool process is where a model's output lands, and SELECT is all it needs.
+
+    A filter written as `k.startswith("DATABRICKS_")` would pass this project's
+    write credential to exactly the process that must not have one.
+    """
+    monkeypatch.setenv("DATABRICKS_TOKEN", "read-only-token")
+    monkeypatch.setenv("DATABRICKS_ADMIN_TOKEN", "operator-token")
+
+    env = server_params(Session(principal="analyst-aapl", tenant_id="AAPL")).env
+
+    assert "DATABRICKS_ADMIN_TOKEN" not in env
+    assert "operator-token" not in env.values()

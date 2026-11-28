@@ -64,18 +64,35 @@ Rules:
 
 def server_params(session: Session) -> StdioServerParameters:
     # The child inherits nothing by default, so pass through only what it needs:
-    # AWS config for the KB calls, plus the session identity. It does no inference,
-    # so it gets no model configuration.
+    # AWS config for the KB calls, the warehouse credential, plus the session
+    # identity. It does no inference, so it gets no model configuration.
     #
-    # Caveat worth knowing: the child also calls load_dotenv() on the repo root, so
-    # anything in .env reaches it regardless of this filter. The filter governs the
-    # explicit channel; .env is a second one. Phase 7 moves secrets to Secrets
-    # Manager, at which point this actually bites.
+    # The warehouse variables are on this list because the earlier comment here was
+    # right about what would break. The child calls load_dotenv() itself, so on a
+    # developer machine .env supplied them and this filter looked complete. In
+    # Lambda there is no .env: the secret is fetched into the parent's environment
+    # by app/api/boot.py and the child saw none of it, so every question answered
+    # "the financial warehouse is not configured" while the agent loop itself
+    # worked. Deployed, that is the whole product.
+    #
+    # DATABRICKS_ADMIN_TOKEN is deliberately absent. It is the write credential, the
+    # tool process is the part of the system a model's output reaches, and nothing it
+    # does needs more than SELECT. Prefixing the filter with "DATABRICKS_" would have
+    # swept it in, which is why these are named one by one.
     import os
+
+    WAREHOUSE = (
+        "DATABRICKS_HOST",
+        "DATABRICKS_TOKEN",
+        "DATABRICKS_HTTP_PATH",
+        "DATABRICKS_CATALOG",
+        "DATABRICKS_SCHEMA",
+    )
 
     passthrough = {
         k: v for k, v in os.environ.items() if k.startswith(("AWS_", "KNOWLEDGE_BASE_"))
     }
+    passthrough |= {k: os.environ[k] for k in WAREHOUSE if os.environ.get(k)}
 
     return StdioServerParameters(
         command=sys.executable,
