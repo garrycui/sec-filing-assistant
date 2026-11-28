@@ -267,6 +267,22 @@ async def _run(
             if history:
                 log(f"[memory: {len(prior)} prior turn(s)]")
             messages = history + [{"role": "user", "content": [{"text": question}]}]
+
+            # The relevance check scores the answer against the question, and a
+            # follow-up question does not contain its own subject: "And 2023?" is
+            # about nothing on its own, so a correct answer to it scored 0.02 and was
+            # blocked. The check needs the same context the model had. Only the prior
+            # user turns go in — replaying prior answers would let the check call an
+            # answer relevant because it echoes the last one.
+            prior_questions = [
+                b["text"]
+                for m in history
+                if m.get("role") == "user"
+                for b in m.get("content", [])
+                if "text" in b
+            ]
+            guard_query = "\n".join([*prior_questions[-2:], question])
+
             calls: list[ToolCall] = []
             total_in = total_out = 0
 
@@ -330,7 +346,7 @@ async def _run(
                     with telemetry.span("guardrail.output", "GUARDRAIL") as out_span:
                         with timer.phase("GuardrailMs"):
                             outgoing = guardrails.check_output(
-                                question, answer.text, answer.evidence()
+                                guard_query, answer.text, answer.evidence()
                             )
                         out_span.set_outputs(
                             {"verdict": str(outgoing), "scores": outgoing.scores}
