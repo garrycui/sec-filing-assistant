@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
@@ -63,6 +64,15 @@ TOKEN = os.environ.get("DATABRICKS_TOKEN", "")
 ENDPOINT = os.environ.get("DATABRICKS_LLM_ENDPOINT") or "databricks-llama-4-maverick"
 
 TIMEOUT_SECONDS = 180
+
+# The shared Foundation Model endpoints have a workspace-wide QPS limit, and this
+# client had no retry at all: a 429 came back as a failed call. In the eval that
+# meant three graders reported "judge unavailable" and the checks they were meant
+# to decide counted as neither pass nor fail — a rate limit quietly turning into
+# missing measurements. Backoff is the whole fix; the limit is per second.
+RETRY_CODES = frozenset({429, 500, 502, 503, 504})
+RETRY_ATTEMPTS = 5
+RETRY_BASE_SECONDS = 2.0
 
 
 class DatabricksError(Exception):
@@ -243,12 +253,18 @@ class Client:
                 "Content-Type": "application/json",
             },
         )
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-                return _to_bedrock_response(json.load(response))
-        except urllib.error.HTTPError as e:
-            raise DatabricksError(
-                f"{self.endpoint} returned {e.code}: {e.read().decode()[:300]}"
-            ) from None
-        except Exception as e:
-            raise DatabricksError(f"{self.endpoint}: {type(e).__name__}: {e}") from None
+        for attempt in range(RETRY_ATTEMPTS):
+            try:
+                with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+                    return _to_bedrock_response(json.load(response))
+            except urllib.error.HTTPError as e:
+                detail = e.read().decode()[:300]
+                last = DatabricksError(f"{self.endpoint} returned {e.code}: {detail}")
+                if e.code not in RETRY_CODES or attempt == RETRY_ATTEMPTS - 1:
+                    raise last from None
+                time.sleep(RETRY_BASE_SECONDS * 2**attempt)
+            except Exception as e:
+                raise DatabricksError(
+                    f"{self.endpoint}: {type(e).__name__}: {e}"
+                ) from None
+        raise last

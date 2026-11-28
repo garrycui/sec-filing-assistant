@@ -18,6 +18,7 @@ Everything 5.x returns "not available for this account".
 import os
 
 import boto3
+from botocore.config import Config
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -54,4 +55,17 @@ def chat_client():
 
 
 def agent_runtime():
-    return boto3.client("bedrock-agent-runtime", region_name=REGION)
+    """Retrieve is rate-limited on this account, so the client retries properly.
+
+    botocore's default is two retries in "legacy" mode, which the eval exhausts in
+    a second: it asks sixteen questions back to back and each one retrieves, so
+    four cases died on `ThrottlingException: Your request rate is too high` and
+    the suite scored them as the model failing to use its tools. Adaptive mode adds
+    client-side rate limiting, which is the behaviour this wants — the requests are
+    not urgent and a retrieval that arrives a second late costs nothing.
+    """
+    return boto3.client(
+        "bedrock-agent-runtime",
+        region_name=REGION,
+        config=Config(retries={"max_attempts": 8, "mode": "adaptive"}),
+    )
