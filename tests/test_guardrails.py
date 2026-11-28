@@ -281,3 +281,36 @@ def test_a_derived_absolute_figure_is_a_known_false_positive():
 
     assert not report.ok
     assert [f.raw for f in report.unsupported] == ["$2.1 billion"]
+
+
+def test_an_answer_with_no_sourced_figure_at_all_is_blocked():
+    """Whole-cloth invention: the tool it never consulted returned nothing to quote."""
+    report = provenance.check(
+        "Apple's net income in fiscal 2024 was $120 billion [1].", "no figures here"
+    )
+
+    assert report.should_block
+
+
+def test_an_answer_whose_derived_figures_are_unsourced_is_not_blocked():
+    """`numeric-trend` at 7/9 — the two misses are year-over-year differences.
+
+    Measured over a full eval run, this was the only flagged answer out of eleven
+    carrying figures, and it was correct. Blocking on any unsourced figure would
+    have rejected it, which is why the rule is a conjunction.
+    """
+    answer = (
+        "2021: $94.68 billion. 2022: $99.80 billion. 2023: $96.99 billion [1]. "
+        "Net income rose by $5.12 billion, then fell by $2.81 billion."
+    )
+    evidence = "94680000000.0\n99800000000.0\n96995000000.0"
+
+    report = provenance.check(answer, evidence)
+
+    assert not report.ok  # the differences are still reported
+    assert not report.should_block  # but three figures traced, so it stands
+
+
+def test_an_answer_with_no_figures_is_not_blocked():
+    """A refusal and a date-only answer must survive a check about figures."""
+    assert not provenance.check("This session covers one company only.", "").should_block

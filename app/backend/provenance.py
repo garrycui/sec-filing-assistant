@@ -90,9 +90,15 @@ class Figure:
     percent: bool = False
 
 
+BLOCKED_MESSAGE = (
+    "The answer was withheld because its figures could not be traced to the "
+    "filings or the financial tables. Ask for the figures directly."
+)
+
+
 @dataclass
 class Report:
-    """Signal only. Nothing here blocks an answer; see `check` for why."""
+    """What traced and what did not. `should_block` holds the blocking rule."""
 
     supported: list[Figure] = field(default_factory=list)
     unsupported: list[Figure] = field(default_factory=list)
@@ -101,6 +107,27 @@ class Report:
     @property
     def ok(self) -> bool:
         return not self.unsupported
+
+    @property
+    def should_block(self) -> bool:
+        """Block only when nothing in the answer traces to a tool.
+
+        Measured over a full eval run: eleven answers carried figures, ten traced
+        every one, and the single flag was `numeric-trend` at 7/9 — the two misses
+        being year-over-year differences, which are derived and correct. Blocking on
+        any unsourced figure would have rejected it.
+
+        An answer that invented its figures has no sourced figure at all, because
+        the tool it never consulted returned nothing to quote. So the rule is the
+        conjunction: something is unsourced *and* nothing is sourced.
+
+        The gap is deliberate and worth stating: an answer that quotes one real
+        figure and invents a second passes this. Closing it needs the model to emit
+        the formula behind a derived figure so the derivation can be recomputed,
+        which changes what the model is asked to produce. Until then this catches
+        the whole-cloth invention and says nothing about the mixed case.
+        """
+        return bool(self.unsupported) and not self.supported
 
     def __str__(self) -> str:
         if not (self.supported or self.unsupported or self.derived):
@@ -160,11 +187,8 @@ def check(answer: str, evidence: str) -> Report:
     margin is right exactly when it is absent from the evidence, so judging it here
     would repeat the mistake that took GROUNDING out of the blocking path.
 
-    Nothing in this function blocks. Whether it is safe to block on is a question
-    about its false-positive rate on real answers, and the eval harness is what
-    answers that — the same order of operations that settled the two Bedrock
-    thresholds. Blocking on an unmeasured check is how a guardrail takes the
-    product down.
+    This function only reports. `Report.should_block` carries the blocking rule, and
+    it is narrower than `ok` for a measured reason — see that property.
     """
     report = Report()
     pool = [f.value for f in figures(evidence)]

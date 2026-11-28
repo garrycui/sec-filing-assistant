@@ -391,11 +391,24 @@ async def _run(
                     sources = provenance.check(answer.text, answer.evidence())
                     answer.provenance = str(sources)
                     log(f"[provenance: {sources}]")
-                    emit("provenance", verdict=str(sources), ok=sources.ok)
+                    emit(
+                        "provenance",
+                        verdict=str(sources),
+                        ok=sources.ok,
+                        blocked=sources.should_block,
+                    )
 
                     if outgoing.intervened:
                         answer.raw_text = answer.text
                         answer.text = outgoing.message or guardrails.BLOCKED_FALLBACK
+                        answer.blocked = True
+                    elif sources.should_block:
+                        # Checked second and only when the guardrail let the answer
+                        # through: a blocked answer has already been replaced by a
+                        # fixed sentence, and that sentence carries no figures, so
+                        # re-checking it would report on the guardrail's own text.
+                        answer.raw_text = answer.text
+                        answer.text = provenance.BLOCKED_MESSAGE
                         answer.blocked = True
 
                     # Record what the user was actually shown. Storing the raw text
