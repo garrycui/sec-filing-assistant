@@ -48,7 +48,7 @@ from pathlib import Path
 
 from botocore.exceptions import ClientError
 
-from app.backend.bedrock import MODEL, runtime
+from app.backend.bedrock import CHAT_MODEL, MODEL, chat_client
 from app.backend.entitlements import NotEntitled, Session
 from app.backend.orchestrator import Answer, ToolCall, ask
 from evals import graders
@@ -137,7 +137,7 @@ async def ask_all(cases) -> dict:
             print("  Answers so far are saved; re-run later with --cases for the rest.")
             break
 
-    return {"model": MODEL, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "results": results}
+    return {"model": CHAT_MODEL, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "results": results}
 
 
 THROTTLE_MARKERS = ("Too many tokens", "Too many requests", "ThrottlingException")
@@ -177,10 +177,10 @@ def answered_already() -> dict[str, tuple[dict, str]]:
 
 
 def bedrock_judge(system: str, user: str) -> str:
-    client = runtime()
+    client = chat_client()
     try:
         resp = client.converse(
-            modelId=MODEL,
+            modelId=CHAT_MODEL,
             system=[{"text": system}],
             messages=[{"role": "user", "content": [{"text": user}]}],
             inferenceConfig={"maxTokens": 700, "temperature": 0},

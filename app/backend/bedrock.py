@@ -27,8 +27,30 @@ MODEL = os.environ.get("BEDROCK_MODEL_ID", "us.anthropic.claude-sonnet-4-6")
 EMBED_MODEL = os.environ.get("BEDROCK_EMBED_MODEL_ID", "amazon.titan-embed-text-v2:0")
 
 
+# The agent loop's model can be moved off Bedrock; the guardrail cannot, and must
+# not be. Guardrails, embeddings and retrieval always use the boto3 client below.
+# See app/backend/databricks_llm.py for why this switch exists and why it is a
+# workaround rather than the intended architecture.
+LLM_BACKEND = os.environ.get("LLM_BACKEND", "bedrock")
+
+CHAT_MODEL = (
+    os.environ.get("DATABRICKS_LLM_ENDPOINT", "databricks-llama-4-maverick")
+    if LLM_BACKEND == "databricks"
+    else MODEL
+)
+
+
 def runtime():
     return boto3.client("bedrock-runtime", region_name=REGION)
+
+
+def chat_client():
+    """The client the agent loop and the judge talk to, honouring LLM_BACKEND."""
+    if LLM_BACKEND == "databricks":
+        from app.backend import databricks_llm
+
+        return databricks_llm.Client()
+    return runtime()
 
 
 def agent_runtime():

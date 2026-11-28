@@ -39,7 +39,8 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from app.backend import guardrails, memory, telemetry
-from app.backend.bedrock import MODEL, REGION, runtime
+from app.backend.bedrock import CHAT_MODEL, MODEL, REGION, chat_client
+from app.backend.databricks_llm import DatabricksError
 from app.backend.entitlements import NotEntitled, Session
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -216,7 +217,7 @@ async def _run(
     calls ARE the interesting part. Nothing in the loop depends on it, and it is
     never given anything the caller could not already see in the returned Answer.
     """
-    client = runtime()
+    client = chat_client()
 
     def emit(kind: str, **payload) -> None:
         if on_event:
@@ -274,12 +275,20 @@ async def _run(
                     with telemetry.span("model.converse", "LLM", turn=turn + 1):
                         with timer.phase("ModelMs"):
                             resp = client.converse(
-                                modelId=MODEL,
+                                modelId=CHAT_MODEL,
                                 system=[{"text": SYSTEM}],
                                 messages=messages,
                                 toolConfig=tool_config,
                                 inferenceConfig={"maxTokens": 4000},
                             )
+                except DatabricksError as e:
+                    return Answer(
+                        text=f"[the model backend refused the call: {e}]",
+                        calls=calls,
+                        turns=turn + 1,
+                        input_tokens=total_in,
+                        output_tokens=total_out,
+                    )
                 except ClientError as e:
                     # A stack trace here is noise: the causes are all account
                     # configuration, and the API message already says which.
@@ -420,7 +429,7 @@ def main() -> int:
         print(f"denied: {e}", file=sys.stderr)
         return 1
 
-    print(f"[{MODEL} · {REGION}]", file=sys.stderr)
+    print(f"[{CHAT_MODEL} · {REGION}]", file=sys.stderr)
     print(f"[{guardrails.describe()}]", file=sys.stderr)
     print(asyncio.run(ask(session, question, conversation_id=conversation_id)).text)
     return 0
