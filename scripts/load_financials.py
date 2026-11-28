@@ -194,13 +194,27 @@ USING DELTA
 """
 
 
+# Loading data writes, and the running app's token deliberately cannot (see
+# scripts/unity_catalog.py — it holds SELECT and nothing else). Ingestion is an
+# operator action, so it uses the operator credential and says so when it is absent
+# rather than failing later inside a CREATE TABLE.
+ADMIN_TOKEN = os.environ.get("DATABRICKS_ADMIN_TOKEN") or warehouse.TOKEN
+
+
 def load(facts_by_ticker: dict[str, list[Fact]]) -> None:
     from databricks import sql
+
+    if not ADMIN_TOKEN:
+        raise RuntimeError(
+            "No write credential. Set DATABRICKS_ADMIN_TOKEN in .env — "
+            "DATABRICKS_TOKEN is the app's read-only identity and cannot create "
+            "or insert."
+        )
 
     with sql.connect(
         server_hostname=warehouse.HOST,
         http_path=warehouse.HTTP_PATH,
-        access_token=warehouse.TOKEN,
+        access_token=ADMIN_TOKEN,
     ) as conn:
         with conn.cursor() as cur:
             cur.execute(f"CREATE CATALOG IF NOT EXISTS {warehouse.CATALOG}")

@@ -28,7 +28,8 @@ MCP client.
 | Judge alignment | ✅ 14 hand-labelled answers; grounding fails, Guidelines holds |
 | Observability | ✅ EMF metrics, MLflow traces, dashboard, 2 alarms |
 | Retrieval quality | ✅ groundedness vs sufficiency splits the blame |
-| CI | ✅ 149 offline tests on every push |
+| Unity Catalog least privilege | ✅ read-only service principal; 7 live denial checks |
+| CI | ✅ 170 offline tests on every push |
 | Web client (React + FastAPI, SSE) | ✅ deployed — CloudFront + Lambda, streaming |
 
 The whole flow runs: a question goes in, the model picks tools, and the answer comes

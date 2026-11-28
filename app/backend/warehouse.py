@@ -9,14 +9,19 @@ constraints, enforced in code rather than asked for in a prompt:
    company's data is absent from the interface, not discouraged by instructions.
 
 2. **Read-only, single statement.** Anything that is not a lone SELECT is rejected before
-   it reaches the warehouse. This is belt-and-braces — the token should also belong to a
-   principal with read-only grants in Unity Catalog — but code is the layer we control.
+   it reaches the warehouse. This is the cheap check in front of the real one: the token
+   belongs to a service principal holding SELECT on one table and nothing else (see
+   `scripts/unity_catalog.py` and decision 0010). The grant is what cannot be talked past
+   — the engine evaluates it after every layer of SQL text has resolved. This check earns
+   its place anyway, because it returns a correctable error to the model instead of a
+   warehouse round trip and an opaque engine failure.
 
 3. **Always bounded.** A LIMIT is injected when the model did not write one, so a
    mistaken join cannot drag a million rows back through the tool result.
 
-Unity Catalog is the layer that makes claim 2 real in production: a token whose principal
-has SELECT and nothing else. This module assumes that and does not rely on it.
+`DATABRICKS_TOKEN` is that read-only principal. Writing to these tables needs
+`DATABRICKS_ADMIN_TOKEN`, which only `scripts/load_financials.py` reads — loading data is an
+operator action with an operator credential; answering a question is not.
 """
 
 import logging
