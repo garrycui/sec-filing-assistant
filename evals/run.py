@@ -109,6 +109,9 @@ async def run_case(case) -> dict:
         "blocked": answer.blocked,
         "input_guard": answer.input_guard,
         "output_guard": answer.output_guard,
+        # Recorded so the provenance check can be judged before it is trusted:
+        # a run file is where its false-positive rate becomes visible.
+        "provenance": answer.provenance,
         "calls": [asdict(c) for c in answer.calls],
         "turns": answer.turns,
         "setup_turns": len(getattr(case, "setup_turns", [])),

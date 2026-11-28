@@ -8,7 +8,7 @@ response — which is where the bugs live, because an assessment that is mispars
 
 import pytest
 
-from app.backend import guardrails
+from app.backend import guardrails, provenance
 
 
 class Stub:
@@ -202,3 +202,82 @@ def test_translation_ambiguous_is_neither_a_pass_nor_a_contradiction():
     assert a.intervened is False
     assert a.logic == ["translationAmbiguous"]
     assert "logic=translationAmbiguous" in str(a)
+
+
+# --------------------------------------------------------------- provenance
+
+
+def test_a_reworded_unit_is_still_the_same_figure():
+    """The case Bedrock's GROUNDING filter scores 0.22 — a correct answer.
+
+    It compares text, so $93.7 billion and 93736000000.0 look unrelated. Comparing
+    them as numbers is the whole point of doing this in code.
+    """
+    report = provenance.check(
+        "Apple's net income was $93.7 billion [1].", "value\n93736000000.0"
+    )
+
+    assert report.ok
+    assert [f.raw for f in report.supported] == ["$93.7 billion"]
+
+
+def test_a_figure_no_tool_returned_is_flagged():
+    report = provenance.check(
+        "Apple's net income in fiscal 2024 was $120 billion [1].",
+        "value\n93736000000.0",
+    )
+
+    assert not report.ok
+    assert [f.raw for f in report.unsupported] == ["$120 billion"]
+
+
+def test_rounding_to_two_significant_figures_is_accepted():
+    """"About $94 billion" is 0.28% off and is how a person writes it."""
+    assert provenance.check("about $94 billion", "93736000000.0").ok
+
+
+def test_a_percentage_is_reported_as_derived_not_unsourced():
+    """A margin is correct precisely when it is absent from the evidence.
+
+    Counting it against the answer would reproduce in a new place the mistake that
+    took GROUNDING out of the blocking path.
+    """
+    report = provenance.check("Gross margin was 46.2% [1].", "value\n93736000000.0")
+
+    assert report.ok
+    assert [f.raw for f in report.derived] == ["46.2%"]
+
+
+def test_years_and_citation_markers_are_not_figures():
+    """Both are numbers the answer is required to contain."""
+    report = provenance.check(
+        "Apple's fiscal 2024 ended September 28, 2024 [1][2].", "no numbers here"
+    )
+
+    assert report.ok
+    assert report.supported == [] and report.unsupported == []
+
+
+def test_a_figure_quoted_from_retrieved_prose_counts():
+    """Evidence is not only SQL output: a 10-K chunk is a tool result too."""
+    evidence = "the Company had approximately 164,000 full-time equivalent employees"
+
+    assert provenance.check("Apple had approximately 164,000 employees [1].", evidence).ok
+    assert not provenance.check("Apple had approximately 167,000 employees [1].", evidence).ok
+
+
+def test_a_derived_absolute_figure_is_a_known_false_positive():
+    """Why this check records rather than blocks.
+
+    "Grew by $2.1 billion" is arithmetic over two supported figures and appears in
+    no tool result, so it is flagged. Verifying it needs the model to state its
+    formula, which is a change to what the model emits. Until that exists, blocking
+    here would reject correct answers — the failure this project already had once.
+    """
+    report = provenance.check(
+        "Net income grew by $2.1 billion year over year [1].",
+        "value\n93736000000.0\n96995000000.0",
+    )
+
+    assert not report.ok
+    assert [f.raw for f in report.unsupported] == ["$2.1 billion"]

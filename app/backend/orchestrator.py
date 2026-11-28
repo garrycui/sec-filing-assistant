@@ -38,7 +38,7 @@ from botocore.exceptions import ClientError
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from app.backend import guardrails, memory, telemetry
+from app.backend import guardrails, memory, provenance, telemetry
 from app.backend.bedrock import CHAT_MODEL, MODEL, REGION, chat_client
 from app.backend.databricks_llm import DatabricksError
 from app.backend.entitlements import NotEntitled, Session
@@ -165,6 +165,11 @@ class Answer:
     input_guard: str = ""
     output_guard: str = ""
     blocked: bool = False
+
+    # What the numeric provenance check saw. A signal, recorded on every answer:
+    # whether it is safe to block on is a question about its false-positive rate,
+    # and the eval harness is what answers that.
+    provenance: str = ""
 
     def evidence(self) -> str:
         """Everything the model was actually shown by its tools, as one block."""
@@ -377,6 +382,16 @@ async def _run(
                         scores=outgoing.scores,
                     )
                     answer.output_guard = str(outgoing)
+
+                    # Arithmetic, not a model: every absolute figure in the answer
+                    # against every number the tools returned. This is the half of
+                    # grounding that needs no judgement, and the half Bedrock's
+                    # GROUNDING filter gets wrong — it compares text, so a figure
+                    # whose unit was reworded reads as unsupported.
+                    sources = provenance.check(answer.text, answer.evidence())
+                    answer.provenance = str(sources)
+                    log(f"[provenance: {sources}]")
+                    emit("provenance", verdict=str(sources), ok=sources.ok)
 
                     if outgoing.intervened:
                         answer.raw_text = answer.text
