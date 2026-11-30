@@ -21,6 +21,7 @@ decisions here than anything else.
 - [0008 — Tenant identity travels in the process environment, not tool arguments](decisions/0008-tenant-in-env-not-tool-args.md)
 - [0009 — SDK tool runner over MCP, not a hand-written agent loop](decisions/0009-sdk-tool-runner.md)
 - [0010 — The app gets its own Databricks identity, with SELECT and nothing else](decisions/0010-read-only-service-principal.md)
+- [0011 — Filing Watch: agents that act, split by trust boundary, bounded by code](decisions/0011-filing-watch-agents-that-act.md)
 
 ## Reversed by contact with the account
 Recorded rather than edited away — the reasoning was sound, the facts were not.

@@ -9,6 +9,23 @@ than feature-complete. One assistant, two data paths:
 Both are exposed as **MCP tools**, so the same tool surface drives this app and any other
 MCP client.
 
+**Filing Watch** (`filing_watch/`) is the second half: agents that *act*. New filings flow
+through a Lakeflow pipeline; a LangGraph graph of three agents (Analyst, Risk on a different
+model family, Action) decides what the monitoring desk should do; a separate executor
+identity applies it, with anything high-impact waiting for a person in a Databricks App.
+Severity comes from SQL, not from a model, so even a fully injected agent can only choose
+among actions the numbers justify. Built entirely on Databricks: Lakeflow, Unity Catalog
+functions and grants, Vector Search, Agent Framework, AI Gateway, Lakebase, Apps, Jobs,
+MLflow, AI/BI and Genie. Design: [decision 0011](wiki/decisions/0011-filing-watch-agents-that-act.md).
+
+```
+python -m scripts.filing_watch setup|seed|pipeline|functions|grants|vector|lakebase
+python -m scripts.filing_watch deploy|gateway|jobs|app|observe
+python -m scripts.filing_watch verify      # each identity does its job and nothing more
+python -m evals.filing_watch_eval          # real models, assertions on table state
+python -m scripts.filing_watch teardown    # dry run; --confirm deletes
+```
+
 ## Status
 
 | Piece | State |
@@ -233,6 +250,10 @@ over `facts`.
 app/backend/      bedrock client, retrieval, warehouse, entitlements, orchestrator
 app/mcp_server/   the MCP server and its three tools
 app/api/          FastAPI: session + streaming ask
+filing_watch/     agents that act: policy, LangGraph graph, executor, ResponsesAgent
+pipelines/        Lakeflow pipeline: raw volume -> bronze -> silver -> gold
+jobs/             serverless job tasks: ingest, index sync, run agents, execute
+apps/approvals/   Databricks App where a person approves tier-2 actions
 web/              React client (Vite, TypeScript)
 scripts/          provision, teardown, ops, corpus fetch, ingest, financials load
 tests/            offline test suite

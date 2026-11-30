@@ -17,3 +17,7 @@ node_modules/
 web/dist/
 .claude/launch.json
 build/
+
+# local MLflow store written by traced unit tests
+mlflow.db
+mlruns/
