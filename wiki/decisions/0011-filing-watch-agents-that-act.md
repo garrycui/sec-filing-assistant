@@ -62,6 +62,15 @@ monitoring) · AI/BI dashboard and Genie (the leadership view).
 - **Asset Bundles.** The production answer, but the CLI is not installed and the project
   provisions with SDK scripts. Noted as the upgrade.
 
+## Guardrails that did not survive real data
+
+AI Gateway's PII mask and input safety filter were turned on and then off, on evidence.
+The PII filter read financial figures as SSNs and bank numbers and masked them; the safety
+filter classed risk-factor text about war and cyberattacks as violent crime. A classifier
+tuned for chat is the wrong control for public financial documents, and it was degrading
+the evidence the whole design depends on. Output safety stays. Prompt injection is
+contained by structure: the node that reads filing text cannot act.
+
 ## Honest limits
 
 - The tier rules live in code inside the executor; grants bound which tables can change, not

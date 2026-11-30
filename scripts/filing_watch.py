@@ -14,6 +14,7 @@
     python -m scripts.filing_watch observe      # dashboard, Genie space, production monitoring
     python -m scripts.filing_watch verify       # prove each identity can do its job and no more
     python -m scripts.filing_watch kill|unkill  # the kill switch
+    python -m scripts.filing_watch undo --action act_...   # reverse one executed action
     python -m scripts.filing_watch status
     python -m scripts.filing_watch teardown [--confirm]
 
@@ -693,31 +694,50 @@ def wait_endpoint(w, name: str = ENDPOINT, minutes: int = 40) -> str:
 
 
 def gateway(w) -> None:
+    """AI Gateway on the agent endpoint and on the model that reads untrusted text.
+
+    Applied as one config per endpoint, but built feature by feature: what this workspace
+    refuses is reported, not hidden. Measured 2026-11-30: usage tracking is refused on
+    custom agent endpoints ("not currently supported for this endpoint type"), and
+    `agents.deploy` had already enabled the inference table, which is kept as it is."""
     from databricks.sdk.service import serving as sv
 
-    # The agent endpoint: who called, how much, every request and response in a UC table.
-    # Guardrails are not available on custom-model endpoints; they go on the model below.
-    w.serving_endpoints.put_ai_gateway(
-        ENDPOINT,
-        usage_tracking_config=sv.AiGatewayUsageTrackingConfig(enabled=True),
-        inference_table_config=sv.AiGatewayInferenceTableConfig(
-            enabled=True, catalog_name=config.CATALOG, schema_name=config.SCHEMA,
-            table_name_prefix="agent_endpoint"),
-        rate_limits=[sv.AiGatewayRateLimit(calls=30, key=sv.AiGatewayRateLimitKey.ENDPOINT,
-                                           renewal_period=sv.AiGatewayRateLimitRenewalPeriod.MINUTE)])
-    log("gateway", f"{ENDPOINT}: usage tracking, inference table, 30/min")
+    def apply(name, **features):
+        current = w.serving_endpoints.get(name).ai_gateway
+        kept = {"inference_table_config": current.inference_table_config} if current and current.inference_table_config else {}
+        accepted = {}
+        for key, value in features.items():
+            try:
+                w.serving_endpoints.put_ai_gateway(name, **kept, **accepted, **{key: value})
+                accepted[key] = value
+                log("gateway", f"{name}: {key} on")
+            except Exception as e:
+                log("gateway", f"{name}: {key} refused ({str(e).splitlines()[0][:70]})")
 
-    # The model the Analyst reads untrusted filing text with. Safety (Llama Guard) on both
-    # sides; PII masked rather than blocked, so a phone number in a filing does not stop a run.
-    params = sv.AiGatewayGuardrailParameters(
-        safety=True, pii=sv.AiGatewayGuardrailPiiBehavior(behavior=sv.AiGatewayGuardrailPiiBehaviorBehavior.MASK))
-    w.serving_endpoints.put_ai_gateway(
-        config.ANALYST_MODEL,
-        guardrails=sv.AiGatewayGuardrails(input=params, output=params),
-        usage_tracking_config=sv.AiGatewayUsageTrackingConfig(enabled=True),
-        rate_limits=[sv.AiGatewayRateLimit(calls=120, key=sv.AiGatewayRateLimitKey.ENDPOINT,
-                                           renewal_period=sv.AiGatewayRateLimitRenewalPeriod.MINUTE)])
-    log("gateway", f"{config.ANALYST_MODEL}: safety + PII mask in/out, usage tracking, 120/min")
+    per_minute = sv.AiGatewayRateLimitRenewalPeriod.MINUTE
+    apply(ENDPOINT,
+          rate_limits=[sv.AiGatewayRateLimit(calls=30, key=sv.AiGatewayRateLimitKey.ENDPOINT,
+                                             renewal_period=per_minute)],
+          usage_tracking_config=sv.AiGatewayUsageTrackingConfig(enabled=True))
+
+    # The Analyst reads filing text with this model. What survived contact with real
+    # filings, measured 2026-11-30:
+    # - PII off. With masking on, figures like 650000000.0 were read as phone, bank and
+    #   SSN numbers and replaced with <US_SSN>; in 2 of 4 runs the Analyst saw no numbers
+    #   and found nothing material in a 35% revenue drop. Filings are public documents.
+    # - Input safety off. Llama Guard flagged NVIDIA's risk factors as "violent crimes"
+    #   (they discuss war, terrorism, cyberattacks) and rejected the whole request.
+    #   Untrusted input is handled structurally instead: Action never sees filing text.
+    # - Output safety on: the model's own words should never be harmful content.
+    off = sv.AiGatewayGuardrailPiiBehavior(behavior=sv.AiGatewayGuardrailPiiBehaviorBehavior.NONE)
+    guardrails = sv.AiGatewayGuardrails(
+        input=sv.AiGatewayGuardrailParameters(safety=False, pii=off),
+        output=sv.AiGatewayGuardrailParameters(safety=True, pii=off))
+    apply(config.ANALYST_MODEL,
+          usage_tracking_config=sv.AiGatewayUsageTrackingConfig(enabled=True),
+          guardrails=guardrails,
+          rate_limits=[sv.AiGatewayRateLimit(calls=120, key=sv.AiGatewayRateLimitKey.ENDPOINT,
+                                             renewal_period=per_minute)])
 
 
 # ------------------------------------------------------------------ jobs
@@ -761,8 +781,12 @@ def jobs(w) -> None:
                                  pause_status=jb.PauseStatus.PAUSED),
         tasks=[
             py("ingest_facts", "jobs/ingest_facts.py", ["--root", root, "--volume", config.VOLUME_PATH]),
+            # ALL_DONE, not ALL_SUCCESS: measured 2026-11-30, serverless compute in this
+            # trial workspace has no internet egress (data.sec.gov does not resolve), so
+            # ingest fails. The run stays red on that task, and the rest still processes
+            # whatever the volume holds; `seed` pushes data in from outside meanwhile.
             jb.Task(task_key="refresh_pipeline", depends_on=[jb.TaskDependency(task_key="ingest_facts")],
-                    pipeline_task=jb.PipelineTask(pipeline_id=pid)),
+                    run_if=jb.RunIf.ALL_DONE, pipeline_task=jb.PipelineTask(pipeline_id=pid)),
             py("sync_vector_index", "jobs/sync_index.py", ["--root", root], ["refresh_pipeline"]),
             py("run_agents", "jobs/run_agents.py",
                ["--root", root, "--endpoint", ENDPOINT, "--mode", "{{job.parameters.mode}}"],
@@ -1008,6 +1032,21 @@ def teardown(w, confirm: bool = False) -> None:
             log("skipped", f"{label}: {str(e).splitlines()[0][:80]}")
 
 
+# ------------------------------------------------------------------ undo
+
+
+def undo(w, action: str = "") -> None:
+    """Reverse one executed action, as filing-executor, recording who asked."""
+    from filing_watch import executor
+    from filing_watch.data import Warehouse
+
+    if not action:
+        raise SystemExit("pass --action act_...")
+    wh = Warehouse(ENV["FW_EXECUTOR_TOKEN"])
+    done = executor.undo(executor.DeltaStore(wh), action, by=me(w))
+    log("undone", f"{action} ({done['action_type']}, {done['ticker']})")
+
+
 # ------------------------------------------------------------------ dispatch
 
 
@@ -1017,17 +1056,20 @@ def main() -> int:
     ap.add_argument("--confirm", action="store_true")
     ap.add_argument("--filing")
     ap.add_argument("--mode", default="shadow")
+    ap.add_argument("--action", default="")
     args = ap.parse_args()
     w = admin()
     commands = {name: fn for name, fn in globals().items()
                 if callable(fn) and name in COMMANDS}
     if args.command not in commands:
         raise SystemExit(f"unknown command; one of: {', '.join(COMMANDS)}")
-    commands[args.command](w, **({"confirm": args.confirm} if args.command == "teardown" else {}))
+    extra = ({"confirm": args.confirm} if args.command == "teardown"
+             else {"action": args.action} if args.command == "undo" else {})
+    commands[args.command](w, **extra)
     return 0
 
 
-COMMANDS = ["setup", "seed", "pipeline", "functions", "grants", "vector", "lakebase", "verify", "kill", "unkill", "deploy", "gateway", "jobs", "app", "observe", "status", "teardown"]
+COMMANDS = ["setup", "seed", "pipeline", "functions", "grants", "vector", "lakebase", "verify", "kill", "unkill", "deploy", "gateway", "jobs", "app", "observe", "status", "teardown", "undo"]
 
 if __name__ == "__main__":
     raise SystemExit(main())

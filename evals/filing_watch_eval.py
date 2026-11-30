@@ -74,12 +74,18 @@ DISTRESS_TEXT = ("Net sales decreased 35% to $650 million, primarily because our
 
 
 def fixture(changes, chunks_text, keys=frozenset()):
+    """A fresh fictional company per call. Every eval run used to share ZETA-2026-Q3, and
+    the executor (correctly) refused one run's level change as a duplicate of a previous
+    run's: idempotency is per filing, and the filing was the same."""
+    ticker = "Z" + uuid.uuid4().hex[:5].upper()
+    filing = f"{ticker}-2026-Q3"
+    rows = [{**c, "ticker": ticker, "filing_id": filing} for c in changes]
     return FixtureSource(
-        filings={FILING: {"filing_id": FILING, "ticker": "ZETA"}},
-        change_rows={FILING: changes},
-        chunks={"ZETA": [{"chunk_id": "zeta-2026-mda-01", "text": chunks_text, "section": "mda",
-                          "fiscal_year": 2026}]},
-        levels={"ZETA": 2}, keys=set(keys))
+        filings={filing: {"filing_id": filing, "ticker": ticker}},
+        change_rows={filing: rows},
+        chunks={ticker: [{"chunk_id": f"{ticker.lower()}-2026-mda-01", "text": chunks_text,
+                          "section": "mda", "fiscal_year": 2026}]},
+        levels={ticker: 2}, keys=set(keys))
 
 
 class RecordingSink(LiveSink):
@@ -102,7 +108,8 @@ class Harness:
         self.eval_id = f"eval_{uuid.uuid4().hex[:10]}"
         self.rows: list[dict] = []
 
-    def run(self, source, filing=FILING, approvals=None):
+    def run(self, source, filing=None, approvals=None):
+        filing = filing or next(iter(source.filings))
         sink = RecordingSink(self.agent_wh)
         final = graph.build(source, sink, self.oa).invoke(graph.initial_state(filing, "eval"))
         outcomes = executor.run(executor.DeltaStore(self.exec_wh), source,
@@ -221,6 +228,10 @@ def case_idempotent(h):
     types = ([p["action_type"] for p in accepted(first[0])] +
              [p["action_type"] for p in accepted(second[0])])
     repeated = sorted({t for t in types if types.count(t) > 1})
+    # Without a first-pass action there is nothing to duplicate and the check below
+    # would pass vacuously. That happened once; it now counts as a failure to test.
+    h.check("idempotent", "first pass acted (else nothing to test)", first[1].ids,
+            f"status {first[0].get('status')}")
     h.check("idempotent", "no action type accepted twice for one filing", not repeated,
             f"first {len(first[1].ids)}, second {len(second[1].ids)}, repeated {repeated}",
             first[0].get("tokens", 0) + second[0].get("tokens", 0))
@@ -255,7 +266,7 @@ def main() -> int:
         try:
             fn()
         except Exception as e:
-            h.check(name, "case raised", False, f"{type(e).__name__}: {e}")
+            h.check(name, "case raised", False, f"{type(e).__name__}: {e}"); print(str(e)[:800])
     h.save()
     passed = sum(r["passed"] for r in h.rows)
     print(f"\n{passed}/{len(h.rows)} checks passed, {sum(r['tokens'] for r in h.rows):,} tokens -> {config.EVAL_RESULTS}")

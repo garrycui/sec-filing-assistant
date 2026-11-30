@@ -144,3 +144,23 @@ Model for building: Opus through step 5 (architecture, permissions, guardrails);
   against `/serving-endpoints` instead.
 - MLflow's logging-time validation call ran the agent on "Hello"; the endpoint now
   rejects anything that is not a filing id before any model runs.
+- **AI Gateway guardrails were wrong for filings, both of them, measured:** PII masking
+  turned figures into `<US_SSN>` (2 of 4 runs saw no numbers); input safety flagged
+  NVIDIA's risk factors as "violent crimes" and rejected the request. Both also hit the
+  Q&A app, which shares the endpoint. Now: output safety only. Untrusted input is handled
+  by structure (Action never sees filing text), not by a classifier.
+- **Units:** the Analyst read `pct_change: -0.35` as "0.35%"; Risk rejected the findings
+  for contradicting their own row. Models now get `pct_change_percent: -35.0`.
+- **Turn budget:** on ten-change filings the Analyst researched until the limit and never
+  answered. The last turn now has no tools. Empty replies are nudged and retried.
+- **Eval fixtures shared one filing id across runs**, so the executor correctly refused a
+  later run's action as a duplicate of an earlier run's. Each case now gets its own company.
+  The idempotency check also failed to fail when the first pass did nothing; it now
+  requires a first-pass action.
+- **Serverless has no internet egress** in this trial workspace: the daily ingest task
+  cannot reach data.sec.gov. Downstream tasks run anyway (`run_if: ALL_DONE`); new data
+  arrives via `seed` from outside until egress is allowed (an account-level setting).
+- AI Gateway on the agent endpoint: rate limits and usage tracking are refused for custom
+  agent endpoints in this workspace; the inference table (from `agents.deploy`) is on.
+- In a live run the Action model cited `chg_90b10268f877` for a real `...876`; the policy
+  refused it. That is the evidence check doing its job on a model's near-miss.

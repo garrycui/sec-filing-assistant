@@ -368,3 +368,32 @@ def test_the_endpoint_takes_a_filing_id_not_a_prompt(monkeypatch):
     out = agent.FilingWatchAgent().predict(ResponsesAgentRequest(
         input=[{"role": "user", "content": "NVDA-2027-Q2"}], custom_inputs={"mode": "yolo"}))
     assert out.custom_outputs["status"] == "invalid_request" and called == []
+
+
+def test_an_analyst_that_keeps_researching_is_made_to_answer():
+    research = {"tool_calls": [("get_metric_history", {"tag": "Revenues"})]}
+    script = Script({
+        "A": [research] * (graph.MAX_ANALYST_TURNS - 1) + [
+            findings({"change_id": "chg_rev", "material": True,
+                      "summary": "Revenue fell 31% to $69 million.", "chunk_ids": []})],
+        "R": [{"reviews": [{"change_id": "chg_rev", "approve": False, "reason": "no"}]}],
+    })
+    final, sink = run(source([MAJOR_DROP]), script)
+    last_call = [c for c in script.calls if c["model"] == "A"][-1]
+    assert "Reply now with only the JSON" in last_call["messages"][-1]["content"]
+    assert final["findings"] and final["status"] != "analyst_unparseable"
+
+
+def test_models_see_the_change_in_percent_not_as_a_fraction():
+    assert graph._compact(MAJOR_DROP)["pct_change_percent"] == -31.0
+    assert "pct_change" not in graph._compact(MAJOR_DROP)
+
+
+def test_an_empty_analyst_reply_is_retried_not_parsed_as_nothing():
+    script = Script({
+        "A": ["", findings({"change_id": "chg_rev", "material": True,
+                            "summary": "Revenue fell 31% to $69 million.", "chunk_ids": []})],
+        "R": [{"reviews": [{"change_id": "chg_rev", "approve": False, "reason": "no"}]}],
+    })
+    final, sink = run(source([MAJOR_DROP]), script)
+    assert final["findings"] and final["status"] != "analyst_unparseable"
