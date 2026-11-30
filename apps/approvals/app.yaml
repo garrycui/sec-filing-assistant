@@ -1,0 +1,8 @@
+command: ["streamlit", "run", "app.py"]
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: EXECUTOR_JOB_ID
+    valueFrom: executor-job
+  - name: FW_FQ
+    value: workspace.filing_watch
